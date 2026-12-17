@@ -40,7 +40,15 @@ function harness() {
     BrowserWindow: { fromWebContents: (wc) => entries.get(wc.id)?.win },
     dialog: { async showMessageBox(win) { prompts.push(win); return { response }; } },
   };
-  const mocks = { fs: { existsSync: () => false }, path, electron, './context': ctx, './atomic-file': {} };
+  const mocks = {
+    fs: { existsSync: () => false },
+    path,
+    electron,
+    './context': ctx,
+    './atomic-file': {},
+    './basics': { toBuffer: (d) => Buffer.from(d) },
+    './media-types': require('../src/main/media-types'),
+  };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/main/editor.js'), 'utf8'), { module, require: (id) => { assert(Object.hasOwn(mocks, id), id); return mocks[id]; }, process, Buffer, setTimeout() {} });
   module.exports.register();

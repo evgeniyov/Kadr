@@ -3,6 +3,12 @@
 // record | scroll (adjustable selection + confirm), color (eyedropper).
 import { initPage, kadr, t, $ } from '../../shared/ui.js';
 
+// Register push listeners before any await so main never races startup.
+let pendingEvent = null;
+let ready = false;
+kadr.on('overlay:start', (c) => (ready ? start(c) : (pendingEvent = { kind: 'start', payload: c })));
+kadr.on('overlay:reset', () => (ready ? reset() : (pendingEvent = { kind: 'reset' })));
+
 const { params } = await initPage();
 
 const layer = $('#layer');
@@ -44,8 +50,10 @@ let hintTimer = 0;
 
 if (params.countdown) runCountdown(params.countdown);
 
-kadr.on('overlay:start', (c) => start(c));
-kadr.on('overlay:reset', () => reset());
+ready = true;
+if (pendingEvent?.kind === 'start') start(pendingEvent.payload);
+else if (pendingEvent?.kind === 'reset') reset();
+pendingEvent = null;
 
 function reset() {
   cfg = null;
@@ -678,11 +686,11 @@ function roundRect(r) {
 }
 
 addEventListener('keydown', (e) => {
-  if (!cfg) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     return cancel();
   }
+  if (!cfg) return;
   if (e.key === ' ' && (cfg.purpose === 'area' || cfg.purpose === 'return' || cfg.purpose === 'ocr')) {
     e.preventDefault();
     mode = mode === 'window' ? 'area' : 'window';
@@ -713,7 +721,7 @@ addEventListener('keydown', (e) => {
     const step = e.altKey ? 10 : 1;
     const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
     if (e.shiftKey) sel = clampSel({ ...sel, w: Math.max(4, sel.w + d[0]), h: Math.max(4, sel.h + d[1]) });
-    else sel = clampSel({ ...sel, x: sel.x + d[0], y: sel.y + d[1] });
+    else sel = { ...sel, x: Math.max(0, Math.min(innerWidth - sel.w, sel.x + d[0])), y: Math.max(0, Math.min(innerHeight - sel.h, sel.y + d[1])) };
     render();
   }
 });

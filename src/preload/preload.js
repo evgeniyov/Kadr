@@ -49,7 +49,6 @@ const CHANNELS = {
     "overlay:cancel",
     "overlay:copy-color",
     "overlay:done",
-    "overlay:frozen",
     "overlay:ready",
     "pin:copy",
     "pin:create",
@@ -106,10 +105,8 @@ const CHANNELS = {
   "on": [
     "editor:save-and-close",
     "library:changed",
-    "overlay:image",
     "overlay:reset",
     "overlay:start",
-    "overlay:windows",
     "recorder:cmd",
     "recorder:countdown-go",
     "recorder:export-progress",

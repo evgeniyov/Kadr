@@ -91,7 +91,16 @@ function progressReporter(durationMs, onProgress) {
  * With both a microphone and system audio the file gets three audio tracks: the mix
  * (default, what every player plays), the microphone alone and the system audio alone.
  */
-async function finalize({ input, output, system = null, stems = null, onProgress, signal }) {
+function systemAudioChain(system) {
+  const chain = ['aresample=48000', 'aformat=channel_layouts=stereo'];
+  if (system.volume != null && system.volume !== 1) chain.push(`volume=${Number(system.volume).toFixed(2)}`);
+  const off = Math.round(system.offsetMs || 0);
+  if (off > 0) chain.push(`adelay=${off}:all=1`);
+  else if (off < 0) chain.push(`atrim=start=${(-off / 1000).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+  return chain.join(',');
+}
+
+async function finalize({ input, output, system = null, stems = null, durationMs = null, onProgress, signal }) {
   const isMp4 = path.extname(output).toLowerCase() === '.mp4';
   const info = await probe(input).catch(() => ({}));
   const videoFits = isMp4 ? info.video === 'h264' : ['vp8', 'vp9', 'av1'].includes(info.video);
@@ -108,15 +117,11 @@ async function finalize({ input, output, system = null, stems = null, onProgress
   if (system && info.audio) {
     // macOS: the recording holds the microphone, the helper file the system audio.
     args.push('-i', system.path);
-    const chain = ['aresample=48000', 'aformat=channel_layouts=stereo'];
-    if (system.volume != null && system.volume !== 1) chain.push(`volume=${Number(system.volume).toFixed(2)}`);
-    const off = Math.round(system.offsetMs || 0);
-    if (off > 0) chain.push(`adelay=${off}:all=1`);
-    else if (off < 0) chain.push(`atrim=start=${(-off / 1000).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+    const chain = systemAudioChain(system);
     // The system-only track takes the recording's length by mixing it with a silenced copy
     // of the microphone (apad + -shortest never ends when the video is stream-copied).
     const graph = [
-      `[1:a]${chain.join(',')},asplit=2[sys][sysOnly]`,
+      `[1:a]${chain},asplit=2[sys][sysOnly]`,
       '[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=3[rec][micOnly][len]',
       '[rec][sys]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]',
       '[len]volume=0[silent]',
@@ -131,18 +136,16 @@ async function finalize({ input, output, system = null, stems = null, onProgress
     args.push('-map', '0:v:0', '-map', '0:a:0', '-map', '1:a:0', '-map', '2:a:0', ...vArgs, ...mixCodec, ...stemCodec(1), ...stemCodec(2), ...trackTags());
   } else if (system) {
     args.push('-i', system.path);
-    const chain = ['aresample=48000', 'aformat=channel_layouts=stereo'];
-    if (system.volume != null && system.volume !== 1) chain.push(`volume=${Number(system.volume).toFixed(2)}`);
-    const off = Math.round(system.offsetMs || 0);
-    if (off > 0) chain.push(`adelay=${off}:all=1`);
-    else if (off < 0) chain.push(`atrim=start=${(-off / 1000).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
-    let graph = `[1:a]${chain.join(',')}[sys]`;
-    graph += info.audio
-      ? ';[0:a]aresample=48000,aformat=channel_layouts=stereo[rec];[rec][sys]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]'
-      : ';[sys]apad[aout]';
-    args.push('-filter_complex', graph, '-map', '0:v:0', '-map', '[aout]', ...vArgs, ...aEncode);
-    // Without a recorded audio track the padded system audio must not outlive the video.
-    if (!info.audio) args.push(...(info.durationMs ? ['-t', (info.durationMs / 1000).toFixed(3)] : ['-shortest']));
+    const chain = systemAudioChain(system);
+    const targetDurationMs = info.durationMs || (durationMs > 0 ? durationMs : null);
+    if (targetDurationMs) {
+      const graph = `[1:a]${chain},apad[aout]`;
+      args.push('-filter_complex', graph, '-map', '0:v:0', '-map', '[aout]', ...vArgs, ...aEncode, '-t', (targetDurationMs / 1000).toFixed(3));
+    } else {
+      // Without a known duration, unbounded apad + -shortest with stream-copied video can hang FFmpeg.
+      const graph = `[1:a]${chain}[aout]`;
+      args.push('-filter_complex', graph, '-map', '0:v:0', '-map', '[aout]', ...vArgs, ...aEncode, '-shortest');
+    }
   } else {
     args.push('-map', '0:v:0?', '-map', '0:a:0?', ...vArgs, ...(audioFits ? ['-c:a', 'copy'] : aEncode));
   }

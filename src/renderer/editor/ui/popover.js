@@ -43,9 +43,11 @@ export function openPopover(anchor, content, { className = '', align = 'start', 
     }
   };
   let closed = false;
+  let downTimer = 0;
   function close() {
     if (closed) return;
     closed = true;
+    clearTimeout(downTimer);
     pop.remove();
     document.removeEventListener('pointerdown', onDown, true);
     window.removeEventListener('keydown', onKey, true);
@@ -54,7 +56,7 @@ export function openPopover(anchor, content, { className = '', align = 'start', 
     anchor?.classList?.remove('open');
     onClose?.();
   }
-  setTimeout(() => document.addEventListener('pointerdown', onDown, true));
+  downTimer = setTimeout(() => { if (!closed) document.addEventListener('pointerdown', onDown, true); });
   window.addEventListener('keydown', onKey, true);
   anchor?.classList?.add('open');
   open.push(close);

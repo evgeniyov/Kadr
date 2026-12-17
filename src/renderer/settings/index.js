@@ -1,5 +1,6 @@
 // Settings window: declarative schema → rows bound to settings keys.
 import { initPage, kadr, t, el, $, getSettings, setSettings, formatAccelerator, isMac, toast } from '../../shared/ui.js';
+import { RECORDING_FORMATS, RECORDING_FPS, RECORDING_QUALITIES, enumerateMicrophones, formatMicrophoneOptions } from '../recorder/shared/options.mjs';
 
 const ICONS = {
   general: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -195,14 +196,19 @@ function hotkeyField(name, status) {
     field.classList.toggle('failed', status[name] === 'failed');
     field.title = status[name] === 'failed' ? t('settings.hotkeyTaken') : '';
   };
-  const stop = () => {
+  const stop = async ({ refresh = false } = {}) => {
+    if (!field.classList.contains('recording')) return;
     field.classList.remove('recording');
-    recordingField = null;
-    kadr.invoke('app:suspend-hotkeys', false);
+    if (recordingField === field) recordingField = null;
+    await kadr.invoke('app:suspend-hotkeys', false);
+    if (refresh) {
+      Object.assign(status, (await kadr.invoke('app:hotkey-status').catch(() => null)) || {});
+    }
     paint();
   };
+  field.stopRecording = () => stop();
   field.addEventListener('click', () => {
-    if (recordingField && recordingField !== field) recordingField.dispatchEvent(new Event('blur'));
+    if (recordingField && recordingField !== field) recordingField.stopRecording?.();
     recordingField = field;
     field.classList.add('recording');
     field.textContent = t('settings.hotkeyPress');
@@ -211,12 +217,13 @@ function hotkeyField(name, status) {
   field.addEventListener('blur', () => field.classList.contains('recording') && stop());
   field.onRecordKey = async (e) => {
     if (!field.classList.contains('recording')) return;
+    if (!field.isConnected) return stop();
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') return stop();
     if (e.key === 'Backspace' || e.key === 'Delete') {
       await set(key, '');
-      return stop();
+      return stop({ refresh: true });
     }
     const acc = keyToAccelerator(e);
     if (!acc) return;
@@ -226,7 +233,7 @@ function hotkeyField(name, status) {
     const patch = { hotkeys: { [name]: acc } };
     if (clash) patch.hotkeys[clash] = '';
     await setSettings(patch);
-    stop();
+    await stop({ refresh: true });
     if (clash) renderTab('hotkeys');
   };
   paint();
@@ -311,18 +318,13 @@ async function translateGroup() {
 }
 
 async function micOptions() {
-  const opts = [['default', t('settings.rec.micDefault')]];
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    devices
-      .filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
-      .forEach((d, i) => opts.push([d.deviceId, d.label || `${t('settings.rec.micDevice')} ${i + 1}`]));
-  } catch {
-    /* no devices */
-  }
-  const current = get('recording.micDeviceId');
-  if (current && !opts.some(([v]) => v === current)) opts.push([current, current.slice(0, 12)]);
-  return opts;
+  const devices = await enumerateMicrophones();
+  return formatMicrophoneOptions(devices, {
+    defaultLabel: t('settings.rec.micDefault'),
+    unnamedLabel: (n) => `${t('settings.rec.micDevice')} ${n}`,
+    currentId: get('recording.micDeviceId'),
+    keepUnknownCurrent: true,
+  });
 }
 
 const TABS = {
@@ -384,16 +386,14 @@ const TABS = {
     if (!caps.systemAudio) sys.querySelector('input').disabled = true;
     return [
       group('settings.group.video', [
-        row('settings.rec.format', segmented('recording.format', [['mp4', 'MP4'], ['webm', 'WebM']])),
-        row('settings.rec.fps', segmented('recording.fps', [[24, '24'], [30, '30'], [60, '60']])),
+        row('settings.rec.format', segmented('recording.format', RECORDING_FORMATS)),
+        row('settings.rec.fps', segmented('recording.fps', RECORDING_FPS)),
         row(
           'settings.rec.quality',
-          select('recording.quality', [
-            ['low', t('settings.rec.quality.low')],
-            ['medium', t('settings.rec.quality.medium')],
-            ['high', t('settings.rec.quality.high')],
-            ['max', t('settings.rec.quality.max')],
-          ])
+          select(
+            'recording.quality',
+            RECORDING_QUALITIES.map((q) => [q, t(`settings.rec.quality.${q}`)])
+          )
         ),
         row('settings.rec.countdown', number('recording.countdown', { min: 0, max: 10 })),
       ]),
@@ -540,6 +540,7 @@ function renderNav() {
 }
 
 async function renderTab(id) {
+  if (typeof recordingField !== 'undefined') recordingField?.stopRecording?.();
   const generation = ++renderGeneration;
   currentTab = TABS[id] ? id : 'general';
   renderNav();

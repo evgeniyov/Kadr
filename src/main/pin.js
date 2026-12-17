@@ -80,7 +80,12 @@ function setOpacity(p, v) {
 function setClickThrough(p, on) {
   p.clickThrough = on;
   p.win.setIgnoreMouseEvents(on);
-  p.win.webContents.send('pin:click-through', on);
+  ctx.modules.tray?.refresh?.();
+}
+
+function hasClickThrough() {
+  for (const p of pins.values()) if (p.clickThrough) return true;
+  return false;
 }
 
 function unlockAll() {
@@ -110,7 +115,7 @@ function menuFor(p) {
   const op = (v) => ({ label: `${Math.round(v * 100)}%`, type: 'radio', checked: Math.abs(p.opacity - v) < 0.01, click: () => setOpacity(p, v) });
   return Menu.buildFromTemplate([
     { label: t('pin.copy'), accelerator: 'CmdOrCtrl+C', click: () => clip.writeImage(p.png) },
-    { label: t('pin.save'), accelerator: 'CmdOrCtrl+S', click: () => saveBytes({ data: p.png, ext: 'png', saveAs: true }) },
+    { label: t('pin.save'), accelerator: 'CmdOrCtrl+S', click: () => saveBytes({ data: p.png, ext: 'png', saveAs: true, parent: p.win }) },
     { label: t('pin.edit'), click: () => openInEditor(p) },
     { type: 'separator' },
     { label: t('pin.opacity'), submenu: [1, 0.85, 0.7, 0.5, 0.3].map(op) },
@@ -174,4 +179,4 @@ function register() {
   });
 }
 
-module.exports = { register, create, unlockAll, closeAll, count };
+module.exports = { register, create, unlockAll, hasClickThrough, closeAll, count };

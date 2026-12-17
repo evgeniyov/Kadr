@@ -53,7 +53,7 @@ export function buildToolbar(app, actions, output) {
     const name = app.params.meta?.fileName?.replace(/\.[a-z0-9]+$/i, '') || undefined;
     const bytes = output.cachedPng();
     if (bytes) kadr.send('image:start-drag', { data: bytes, ext: 'png', name });
-    else output.bytes('png').then((b) => kadr.send('image:start-drag', { data: b, ext: 'png', name }));
+    else output.bytes('png').then((b) => kadr.send('image:start-drag', { data: b, ext: 'png', name })).catch((err) => console.warn('drag encode failed', err));
   });
   let thumbTimer = 0;
   const drawThumb = () => {

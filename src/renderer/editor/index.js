@@ -21,16 +21,22 @@ import { translateImage } from './translate-image.js';
 import { installTooltips } from './ui/tooltip.js';
 
 let app;
+let propsBar;
+let rebuildChrome;
 
 const { params, settings } = await initPage({
-  onSettings: (s, patch) => {
+  onSettings: (s, patch, { langChanged } = {}) => {
     if (!app) return;
     app.settings = s;
     if (patch?.editor?.customColors) {
       app.customColors = [...s.editor.customColors];
       app.emit('props');
     }
-    if ('colorFormat' in (patch || {})) app.emit('cursor');
+    if ('colorFormat' in (patch || {})) {
+      app.emit('cursor');
+      app.emit('props');
+    }
+    if (langChanged) rebuildChrome?.();
   },
 });
 
@@ -243,9 +249,15 @@ const actions = {
 // ---- UI -------------------------------------------------------------------------
 installTooltips();
 buildToolbar(app, actions, output);
-new PropsBar(app, { colorInput: $('#color-input') });
+propsBar = new PropsBar(app, { colorInput: $('#color-input') });
 buildStatusBar(app);
 backdropPanel = new BackdropPanel(app);
+rebuildChrome = () => {
+  buildToolbar(app, actions, output);
+  propsBar.render();
+  buildStatusBar(app);
+  backdropPanel.render();
+};
 attachInput(app, actions);
 
 // Drop image files onto the canvas → image objects.

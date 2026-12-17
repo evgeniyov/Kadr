@@ -154,6 +154,7 @@ video.addEventListener('seeked', renderTime);
 video.addEventListener('click', togglePlay);
 video.addEventListener('loadedmetadata', () => {
   applyPreviewAudio();
+  video.playbackRate = S.speed;
   if (!S.dur && Number.isFinite(video.duration)) {
     S.dur = video.duration;
     S.trim = { start: 0, end: S.dur };
@@ -161,7 +162,7 @@ video.addEventListener('loadedmetadata', () => {
   }
   layoutCrop();
   renderTime();
-  timeline.buildThumbs(S.url, S.src.width / S.src.height);
+  if (S.src?.width && S.src?.height) timeline.buildThumbs(S.url, S.src.width / S.src.height);
 });
 video.addEventListener('error', () => {
   if (video.getAttribute('src')) stageMessage(t('recorder.result.noPreview'));
@@ -197,6 +198,7 @@ function renderTrim() {
 const cropTool = new CropTool($('#crop-layer'), {
   onChange: (rect) => {
     S.crop = rect;
+    renderOptions();
     renderExport();
   },
 });
@@ -358,7 +360,7 @@ function renderOptions() {
     plan.QUALITIES.map((q) => el('option', { value: q, selected: q === S.quality }, t(`recorder.quality.${q}`))),
   );
   nodes.push(opt('quality', t('recorder.editor.quality'), quality));
-  nodes.push(opt('timer', t('recorder.editor.speed'), null, seg(plan.SPEEDS.map((v) => [v, `${v}×`]), S.speed, (v) => ((S.speed = v), renderOptions(), renderExport()))));
+  nodes.push(opt('timer', t('recorder.editor.speed'), null, seg(plan.SPEEDS.map((v) => [v, `${v}×`]), S.speed, (v) => ((S.speed = v), (video.playbackRate = v), renderOptions(), renderExport()))));
   const audioChanged = () => (applyPreviewAudio(), renderExport());
   if (S.src.audio && sourceTracks()) {
     nodes.push(opt('mic', t('recorder.editor.keepMic'), toggle(S.keepMic, (v) => ((S.keepMic = v), audioChanged()))));
@@ -414,6 +416,7 @@ function progress(p) {
 kadr.on('recorder:export-progress', (p) => S.exporting && progress(p));
 
 function releaseVideo() {
+  timeline.cancelThumbs();
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -443,6 +446,7 @@ function showDone(res) {
 async function doExport(target) {
   if (S.exporting || !S.src) return;
   if (audioExportUnavailable()) return toast(t('recorder.editor.selectAudioSource'), 4000);
+  let released = false;
   if (target === 'replace') {
     const ok = await kadr.invoke('app:confirm', {
       message: t('recorder.editor.replaceConfirm'),
@@ -452,6 +456,10 @@ async function doExport(target) {
     });
     if (!ok) return;
     releaseVideo(); // Windows can't replace a file that the player keeps open
+    released = true;
+  } else if (!isMac && target === 'saveAs') {
+    releaseVideo(); // Windows cannot overwrite ed.file via Save As while <video> holds it open
+    released = true;
   }
   const sp = spec();
   setExporting(true);
@@ -467,7 +475,7 @@ async function doExport(target) {
     if (info) await loadSource(info);
     return showDone(res);
   }
-  if (target === 'replace') attachVideo();
+  if (released) attachVideo();
   if (!res || res.cancelled) return;
   if (res.error) {
     const msg = res.error === 'no-audio' ? t('recorder.editor.noAudio') : t('recorder.editor.failed', { msg: res.message || res.error });
@@ -488,6 +496,7 @@ async function loadSource(info) {
   S.custom = null;
   S.fps = null;
   S.speed = 1;
+  video.playbackRate = 1;
   S.mute = false;
   S.keepMic = true;
   S.keepSystem = true;
@@ -609,7 +618,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') seek(video.currentTime + (e.shiftKey ? 1 : frame));
   else if (e.key === 'Home') seek(S.trim.start);
   else if (e.key === 'End') seek(S.trim.end);
-  else if (mod && e.key.toLowerCase() === 's') {
+  else if (mod && (e.code === 'KeyS' || e.key?.toLowerCase() === 's')) {
     e.preventDefault();
     doExport(e.shiftKey ? 'saveAs' : 'new');
   } else if (e.key === 'Escape' && !S.exporting) kadr.invoke('win:close');
@@ -619,7 +628,7 @@ let resizeTimer;
 new ResizeObserver(() => {
   layoutCrop();
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => S.url && timeline.buildThumbs(S.url, S.src.width / S.src.height), 350);
+  resizeTimer = setTimeout(() => S.url && S.src?.width && S.src?.height && timeline.buildThumbs(S.url, S.src.width / S.src.height), 350);
 }).observe($('#stage'));
 
 await loadSource(P);

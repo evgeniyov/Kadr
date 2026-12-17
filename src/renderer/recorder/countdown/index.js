@@ -1,6 +1,14 @@
 // Countdown overlay: shows N…1 once main says "go" (main owns the timing).
 import { initPage, kadr, $ } from '../../../shared/ui.js';
 
+let earlyGoAt = null;
+let startCountdown = null;
+kadr.on('recorder:countdown-go', () => {
+  const now = performance.now();
+  if (startCountdown) startCountdown(now);
+  else earlyGoAt = now;
+});
+
 const { params } = await initPage();
 const total = Math.max(1, Number(params.seconds) || 3);
 const CIRC = 2 * Math.PI * 92;
@@ -16,8 +24,7 @@ function show(n) {
 
 show(total);
 
-kadr.on('recorder:countdown-go', () => {
-  const t0 = performance.now();
+startCountdown = (t0) => {
   let shown = total;
   show(total);
   const frame = () => {
@@ -28,4 +35,5 @@ kadr.on('recorder:countdown-go', () => {
     if (elapsed < total) requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
-});
+};
+if (earlyGoAt != null) startCountdown(earlyGoAt);

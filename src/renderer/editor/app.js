@@ -356,6 +356,7 @@ export class App extends EventTarget {
     this.doc.add(c, this.doc.indexOf(o.id) + 1);
     this.select(c.id);
     this.commit();
+    this.afterGeometryChange(c);
   }
 
   arrangeSelected(dir) {
@@ -501,6 +502,7 @@ export class App extends EventTarget {
       this.renderer.bgImage = await loadBitmap(url);
       this.backdropImageUrl = url;
       this.exportCache = null;
+      this.emit('backdrop');
       this.invalidate();
     } catch (e) {
       console.warn('backdrop image failed', e);
@@ -572,7 +574,10 @@ export class App extends EventTarget {
       console.warn('conceal OCR failed', e);
       toast(t('editor.toast.ocrConcealFallback'));
     } finally {
-      if (this.ocrInFlight.get(o.id) === request) this.ocrInFlight.delete(o.id);
+      if (this.ocrInFlight.get(o.id) === request) {
+        this.ocrInFlight.delete(o.id);
+        this.invalidate(false);
+      }
     }
   }
 }

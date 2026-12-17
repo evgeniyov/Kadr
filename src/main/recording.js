@@ -425,9 +425,11 @@ async function runCountdown(s) {
   try {
     await new Promise((resolve) => {
       let begun = false;
+      let fallbackTimer = null;
       const begin = () => {
         if (begun) return;
         begun = true;
+        clearTimeout(fallbackTimer);
         if (!win.isDestroyed()) {
           win.showInactive();
           win.webContents.send('recorder:countdown-go');
@@ -435,11 +437,13 @@ async function runCountdown(s) {
         s.countdownTimer = setTimeout(resolve, seconds * 1000);
       };
       s.countdownAbort = () => {
+        begun = true;
+        clearTimeout(fallbackTimer);
         clearTimeout(s.countdownTimer);
         resolve();
       };
       win.once('ready-to-show', begin);
-      setTimeout(begin, 1500);
+      fallbackTimer = setTimeout(begin, 1500);
     });
   } finally {
     if (esc) globalShortcut.unregister('Escape');
@@ -826,7 +830,7 @@ async function deliver(s, sys) {
   let raw = false;
   try {
     try {
-      await post.finalize({ input: s.rawPath, output: s.finalTmp, system, stems });
+      await post.finalize({ input: s.rawPath, output: s.finalTmp, system, stems, durationMs: s.activeMs });
     } catch (err) {
       if ((!system && !stems) || err.code === 'EMPTY') throw err;
       s.keepRecoveryFiles = true;

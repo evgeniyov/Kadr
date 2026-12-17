@@ -73,6 +73,10 @@ export class Timeline {
     this.playhead.style.left = pct(this.time);
   }
 
+  cancelThumbs() {
+    this.thumbToken++;
+  }
+
   // Filmstrip drawn from a hidden, muted copy of the video (sequential seeks).
   async buildThumbs(url, aspect) {
     const token = ++this.thumbToken;

@@ -33,10 +33,12 @@ img.addEventListener('pointermove', (e) => {
   kadr.invoke('pin:move-by', { dx, dy });
 });
 
-img.addEventListener('pointerup', () => {
+const stopDrag = () => {
   drag = null;
   document.body.classList.remove('dragging');
-});
+};
+img.addEventListener('pointerup', stopDrag);
+img.addEventListener('pointercancel', stopDrag);
 
 img.addEventListener('dblclick', () => kadr.invoke('pin:reset-size'));
 
@@ -66,9 +68,9 @@ addEventListener('resize', () => {
 
 addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
-  if (e.key === 'Escape' || (mod && e.key.toLowerCase() === 'w')) kadr.invoke('win:close');
-  else if (mod && e.key.toLowerCase() === 'c') kadr.invoke('pin:copy').then(() => flash('✓'));
-  else if (mod && e.key.toLowerCase() === 's') kadr.invoke('pin:save');
-  else if (mod && e.key.toLowerCase() === 'e') kadr.invoke('pin:edit');
-  else if (mod && e.key === '0') kadr.invoke('pin:reset-size');
+  if (e.key === 'Escape' || (mod && (e.code === 'KeyW' || e.key?.toLowerCase() === 'w'))) kadr.invoke('win:close');
+  else if (mod && (e.code === 'KeyC' || e.key?.toLowerCase() === 'c')) kadr.invoke('pin:copy').then(() => flash('✓'));
+  else if (mod && (e.code === 'KeyS' || e.key?.toLowerCase() === 's')) kadr.invoke('pin:save');
+  else if (mod && (e.code === 'KeyE' || e.key?.toLowerCase() === 'e')) kadr.invoke('pin:edit');
+  else if (mod && (e.key === '0' || e.code === 'Digit0')) kadr.invoke('pin:reset-size');
 });

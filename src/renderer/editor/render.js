@@ -210,7 +210,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  #env(target, L, objects, skip) {
+  #env(target, L, objects, skip, backdrop) {
     const doc = this.doc;
     const offset = { x: L.ox, y: L.oy };
     const ctx = target.getContext('2d');
@@ -224,6 +224,7 @@ export class Renderer {
       cache: this.cache,
       baseVersion: doc.baseVersion,
       imageRect: L.src,
+      imageRadius: L.backdrop ? Math.max(0, (backdrop?.innerRadius || 0) * (doc.scale || 1)) : 0,
       spotlightDone: false,
       counterNumber: (o) => doc.counterNumber(o),
       scratch: (i, w, h) => this.scratch(i, w, h),
@@ -251,7 +252,7 @@ export class Renderer {
     ctx.clearRect(0, 0, L.width, L.height);
 
     const objects = concealOnly ? this.doc.objects.filter((o) => o.type === 'conceal') : this.doc.objects;
-    const env = this.#env(target, L, objects, skip);
+    const env = this.#env(target, L, objects, skip, backdrop);
     const fkey = `${L.width}x${L.height}|${L.ox},${L.oy}|${this.doc.baseVersion}|${JSON.stringify(backdrop || {})}|${this.bgImage ? 1 : 0}`;
     let start = 0;
     const useFreeze = freezeIndex != null && freezeIndex > 0 && !concealOnly && !skip;

@@ -7,16 +7,8 @@ const { app, BrowserWindow, nativeImage, shell, dialog, systemPreferences } = re
 const clip = require('./clip');
 const { writeFileAtomic } = require('./atomic-file');
 const { safeBase, safeExtension, assertSettingsPatch } = require('./security');
+const { SAVE_EXT_FILTERS } = require('./media-types');
 const ctx = require('./context');
-
-const EXT_FILTERS = {
-  png: { name: 'PNG', extensions: ['png'] },
-  jpg: { name: 'JPEG', extensions: ['jpg', 'jpeg'] },
-  webp: { name: 'WebP', extensions: ['webp'] },
-  gif: { name: 'GIF', extensions: ['gif'] },
-  mp4: { name: 'MP4', extensions: ['mp4'] },
-  webm: { name: 'WebM', extensions: ['webm'] },
-};
 
 // Choosing an unused name and committing its bytes are one operation. Multiple
 // editor/capture windows can otherwise select the same name before either write
@@ -60,7 +52,7 @@ async function saveBytes({ data, ext = 'png', name, saveAs = false, folder, pare
     fs.mkdirSync(dir, { recursive: true });
     const res = await dialog.showSaveDialog(parent || null, {
       defaultPath: path.join(dir, `${base}.${ext}`),
-      filters: [EXT_FILTERS[ext] || { name: ext.toUpperCase(), extensions: [ext] }],
+      filters: [SAVE_EXT_FILTERS[ext] || { name: ext.toUpperCase(), extensions: [ext] }],
     });
     if (res.canceled || !res.filePath) return null;
     file = res.filePath;
@@ -70,6 +62,39 @@ async function saveBytes({ data, ext = 'png', name, saveAs = false, folder, pare
   }
   await writeFileAtomic(file, toBuffer(data));
   return file;
+}
+
+async function encodeImageForSave(img, format, quality) {
+  if (format === 'jpg') return { data: img.toJPEG(quality), ext: 'jpg' };
+  if (format === 'webp') {
+    const src = path.join(ctx.paths.tmp, `${ctx.newId()}.png`);
+    const dst = src.replace(/\.png$/, '.webp');
+    try {
+      fs.writeFileSync(src, img.toPNG());
+      await require('./ffmpeg').run(['-i', src, '-c:v', 'libwebp', '-quality', String(quality), '-lossless', quality >= 100 ? '1' : '0', dst]);
+      return { data: fs.readFileSync(dst), ext: 'webp' };
+    } catch (e) {
+      console.warn('[image] webp encode failed, saving png', e.message);
+    } finally {
+      fs.promises.unlink(src).catch(() => {});
+      fs.promises.unlink(dst).catch(() => {});
+    }
+  }
+  return { data: img.toPNG(), ext: 'png' };
+}
+
+function startDrag(sender, { file, copyFrom, data, ext = 'png', name, iconPath } = {}) {
+  let target = file;
+  if (!target) {
+    const base = safeBase(name || ctx.formatFileName(ctx.settings.get('fileNameTemplate')));
+    target = path.join(ctx.paths.tmp, `${base}.${safeExtension(ext)}`);
+    if (copyFrom) fs.copyFileSync(copyFrom, target);
+    else fs.writeFileSync(target, toBuffer(data));
+  }
+  let icon = nativeImage.createFromPath(iconPath || target);
+  if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(ctx.paths.appRoot, 'build', 'drag.png'));
+  else icon = icon.resize({ width: 96 });
+  sender.startDrag({ file: target, icon });
 }
 
 function register() {
@@ -136,12 +161,20 @@ function register() {
   handle('app:reveal', (e, p) => shell.showItemInFolder(ctx.assertPath(e.sender, p)));
   handle('app:open-path', (e, p) => {
     if (ctx.entryFor(e.sender)?.page === 'settings') {
-      if (![settings.get('saveFolder'), settings.get('recording.saveFolder')].includes(p) || !fs.statSync(p).isDirectory()) throw new Error('Folder access denied');
+      if (![settings.get('saveFolder'), settings.get('recording.saveFolder')].includes(p)) throw new Error('Folder access denied');
+      fs.mkdirSync(p, { recursive: true });
+      if (!fs.statSync(p).isDirectory()) throw new Error('Folder access denied');
     } else ctx.assertPath(e.sender, p);
     return shell.openPath(p);
   });
   // Sent by pathForFile after webUtils verified a genuine OS File, never exposed as a generic bridge channel.
-  on('app:grant-file', (e, p) => ctx.grantPath(e.sender, p));
+  on('app:grant-file', (e, p) => {
+    try {
+      ctx.grantPath(e.sender, p);
+    } catch {
+      /* broken symlink or vanished file */
+    }
+  });
   handle('app:open-settings', (e, tab) => ctx.modules.settingsWindow?.open(tab));
   handle('app:open-library', () => ctx.modules.library?.openWindow());
   handle('app:quit', () => (ctx.modules.permissions ? ctx.modules.permissions.quitApp() : app.quit()));
@@ -206,17 +239,8 @@ function register() {
   // payload: { path } or { data, ext, name }
   on('image:start-drag', (e, payload) => {
     try {
-      let file = payload.path;
-      if (file) ctx.assertPath(e.sender, file);
-      if (!file) {
-        const base = safeBase(payload.name || ctx.formatFileName(ctx.settings.get('fileNameTemplate')));
-        file = path.join(ctx.paths.tmp, `${base}.${safeExtension(payload.ext || 'png')}`);
-        fs.writeFileSync(file, toBuffer(payload.data));
-      }
-      let icon = nativeImage.createFromPath(file);
-      if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(ctx.paths.appRoot, 'build', 'drag.png'));
-      else icon = icon.resize({ width: 96 });
-      e.sender.startDrag({ file, icon });
+      if (payload.path) ctx.assertPath(e.sender, payload.path);
+      startDrag(e.sender, { file: payload.path, data: payload.data, ext: payload.ext, name: payload.name });
     } catch (err) {
       console.error('start-drag failed', err);
     }
@@ -228,4 +252,4 @@ function register() {
   });
 }
 
-module.exports = { register, saveBytes, writeImageToClipboard, toBuffer };
+module.exports = { register, saveBytes, writeImageToClipboard, toBuffer, encodeImageForSave, startDrag };

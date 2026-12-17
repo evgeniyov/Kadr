@@ -82,18 +82,19 @@ export function dominantBorderColor(target, t) {
 
 function pixelate(ctx, o, r, t, env) {
   const block = Math.max(2, Math.round(sizePx(o, 'conceal') * 1.4));
-  const cols = Math.ceil(t.w / block);
-  const rows = Math.ceil(t.h / block);
+  const cols = Math.max(1, Math.ceil(t.w / block));
+  const rows = Math.max(1, Math.ceil(t.h / block));
   const s = env.scratch(0, cols, rows);
+  s.ctx.clearRect(0, 0, cols, rows);
   s.ctx.imageSmoothingEnabled = true;
   s.ctx.imageSmoothingQuality = 'medium';
-  s.ctx.drawImage(env.target, t.x, t.y, cols * block, rows * block, 0, 0, cols, rows);
+  s.ctx.drawImage(env.target, t.x, t.y, t.w, t.h, 0, 0, cols, rows);
   ctx.save();
   ctx.beginPath();
   ctx.rect(t.dx, t.dy, t.w, t.h);
   ctx.clip();
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(s.canvas, 0, 0, cols, rows, t.dx, t.dy, cols * block, rows * block);
+  ctx.drawImage(s.canvas, 0, 0, cols, rows, t.dx, t.dy, t.w, t.h);
   ctx.restore();
 }
 
@@ -179,6 +180,10 @@ export const spotlight = {
     const dim = Math.max(...spots.map((s) => s.dim ?? 0.55));
     const R = env.imageRect;
     env.layer(R, (l) => {
+      if (env.imageRadius > 0) {
+        roundRectPath(l, R.x, R.y, R.w, R.h, env.imageRadius);
+        l.clip();
+      }
       l.fillStyle = `rgba(0, 0, 0, ${dim})`;
       l.fillRect(R.x, R.y, R.w, R.h);
       l.globalCompositeOperation = 'destination-out';

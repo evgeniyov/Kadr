@@ -12,10 +12,10 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const { pathToFileURL } = require('url');
+const { DATA_EXT_SET, MIME } = require('./media-types');
 
 const SCHEME = 'kadr';
 const MODULE_ALLOWLIST = ['jsqr'];
-const DATA_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.heic', '.heif', '.mp4', '.m4v', '.webm', '.mov', '.mkv', '.avi', '.ogv', '.m4a', '.mp3', '.wav']);
 
 function registerSchemeAsPrivileged() {
   protocol.registerSchemesAsPrivileged([
@@ -33,28 +33,6 @@ function registerSchemeAsPrivileged() {
   ]);
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-  '.m4a': 'audio/mp4',
-  '.mkv': 'video/x-matroska',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.woff2': 'font/woff2',
-};
-
 function inside(base, p) {
   const rel = path.relative(base, p);
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -65,8 +43,14 @@ function handle({ appRoot, userData }) {
   const modulesRoot = path.join(appRoot, 'node_modules');
 
   protocol.handle(SCHEME, async (request) => {
-    const url = new URL(request.url);
-    let rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    let rel;
+    let url;
+    try {
+      url = new URL(request.url);
+      rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    } catch {
+      return new Response('bad request', { status: 400 });
+    }
     let base;
     let isData = false;
     if (url.host === 'app' && rel.startsWith('__data__/')) {
@@ -86,7 +70,7 @@ function handle({ appRoot, userData }) {
     const file = path.join(base, rel);
     if (!inside(base, file)) return new Response('forbidden', { status: 403 });
 
-    if (isData && !DATA_EXTENSIONS.has(path.extname(file).toLowerCase())) return new Response('forbidden', { status: 403 });
+    if (isData && !DATA_EXT_SET.has(path.extname(file).toLowerCase())) return new Response('forbidden', { status: 403 });
     const type = MIME[path.extname(file).toLowerCase()];
     try {
       // User data (captures, videos) is plain files on disk: stream them ourselves so
@@ -105,7 +89,9 @@ function handle({ appRoot, userData }) {
 }
 
 async function serveFile(file, type, range) {
-  const { size } = await fs.promises.stat(file); // follows symlinks
+  const st = await fs.promises.stat(file); // follows symlinks
+  if (!st.isFile()) return new Response('not found', { status: 404 });
+  const { size } = st;
   const headers = new Headers({
     'Content-Type': type || 'application/octet-stream',
     'Cache-Control': 'no-store',

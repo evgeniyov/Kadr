@@ -33,10 +33,11 @@ export function installTooltips() {
   document.addEventListener('pointerover', (e) => {
     const el = e.target.closest?.('[data-tip]');
     if (el === target) return;
+    const instant = tip.classList.contains('show');
     hide();
     if (!el || !el.dataset.tip) return;
     target = el;
-    timer = setTimeout(show, tip.classList.contains('show') ? 0 : 500);
+    timer = setTimeout(show, instant ? 0 : 500);
   });
   document.addEventListener('pointerdown', hide, true);
   window.addEventListener('blur', hide);

@@ -8,7 +8,7 @@ const path = require('path');
 const { nativeImage, shell, screen } = require('electron');
 const clip = require('./clip');
 const ctx = require('./context');
-const { toBuffer } = require('./basics');
+const { toBuffer, startDrag } = require('./basics');
 
 const dir = ctx.paths.library;
 const indexFile = path.join(dir, 'index.json');
@@ -166,6 +166,26 @@ async function prune(protectedId) {
 // Where add(…, { id }) will store the image (known before the PNG is written).
 function pathFor(id) {
   return path.join(dir, `${id}.png`);
+}
+
+function reserve(id) {
+  let resolveCommit;
+  const gate = new Promise((resolve) => { resolveCommit = resolve; });
+  let settled = false;
+  const finish = (task) => {
+    if (settled) return Promise.resolve(null);
+    settled = true;
+    resolveCommit(task);
+    return job;
+  };
+  const job = mutateItem(id, async () => {
+    const task = await gate;
+    return task ? task() : null;
+  });
+  return {
+    commit: (pngData, meta = {}) => finish(() => addCapture(pngData, meta, { id })),
+    abort: () => finish(null),
+  };
 }
 
 function add(pngData, meta = {}, options = {}) {
@@ -351,15 +371,14 @@ function register() {
   ctx.on('library:start-drag', (e, id) => {
     try {
       const it = byId(id);
-      // Drag a copy with a human-friendly name instead of the internal id.
-      const file = path.join(ctx.paths.tmp, `${ctx.formatFileName(ctx.settings.get('fileNameTemplate'))}.png`);
-      fs.copyFileSync(path.join(dir, it.file), file);
-      const icon = nativeImage.createFromPath(path.join(dir, it.thumb)).resize({ width: 96 });
-      e.sender.startDrag({ file, icon });
+      startDrag(e.sender, {
+        copyFrom: path.join(dir, it.file),
+        iconPath: path.join(dir, it.thumb),
+      });
     } catch (err) {
       console.error('[library] drag failed', err);
     }
   });
 }
 
-module.exports = { register, add, updateImage, openWindow, pathFor, flush, flushForQuit };
+module.exports = { register, add, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };

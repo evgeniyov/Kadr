@@ -6,7 +6,7 @@ const path = require('path');
 const { screen, nativeImage } = require('electron');
 const clip = require('./clip');
 const ctx = require('./context');
-const { saveBytes } = require('./basics');
+const { saveBytes, encodeImageForSave, startDrag } = require('./basics');
 
 const W = 260;
 const MARGIN = 18;
@@ -74,8 +74,8 @@ function register() {
     withCurrent(e, async (c) => {
       const s = ctx.settings.get();
       const img = nativeImage.createFromPath(c.imagePath);
-      const jpg = s.imageFormat === 'jpg';
-      const file = await saveBytes({ data: jpg ? img.toJPEG(s.jpgQuality) : fs.readFileSync(c.imagePath), ext: jpg ? 'jpg' : 'png', name: ctx.formatFileName(s.fileNameTemplate, { app: c.meta.appName }) });
+      const { data, ext } = await encodeImageForSave(img, s.imageFormat, s.jpgQuality);
+      const file = await saveBytes({ data, ext, name: ctx.formatFileName(s.fileNameTemplate, { app: c.meta.appName }) });
       if (file) ctx.notify(ctx.t('notify.saved', { name: path.basename(file) }), '', { onClick: () => require('electron').shell.showItemInFolder(file) });
       return file;
     })
@@ -88,9 +88,15 @@ function register() {
   );
   ctx.on('preview:start-drag', (e) =>
     withCurrent(e, (c) => {
-      const file = path.join(ctx.paths.tmp, `${ctx.formatFileName(ctx.settings.get('fileNameTemplate'), { app: c.meta.appName })}.png`);
-      fs.copyFileSync(c.imagePath, file);
-      e.sender.startDrag({ file, icon: nativeImage.createFromPath(c.imagePath).resize({ width: 96 }) });
+      try {
+        startDrag(e.sender, {
+          copyFrom: c.imagePath,
+          name: ctx.formatFileName(ctx.settings.get('fileNameTemplate'), { app: c.meta.appName }),
+          iconPath: c.imagePath,
+        });
+      } catch (err) {
+        console.error('[preview] drag failed', err);
+      }
     })
   );
 }

@@ -7,6 +7,8 @@
 
 const fs = require('fs');
 const { writeFileAtomic } = require('./atomic-file');
+const { toBuffer } = require('./basics');
+const { IMAGE_EXT_SET } = require('./media-types');
 const path = require('path');
 const { app, screen, nativeImage, dialog, BrowserWindow } = require('electron');
 const ctx = require('./context');
@@ -36,7 +38,6 @@ const CANVAS_PAD = 56;
 const BACKDROP_PANEL_W = 268;
 const MIN_W = 760;
 const MIN_H = 520;
-const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 
 const readyCallbacks = new Map(); // webContents.id → () => void
 const documents = new Map(); // webContents.id → close and save state for the document
@@ -46,13 +47,6 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function isInside(dir, file) {
   const rel = path.relative(dir, file);
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
-function toBuffer(data) {
-  if (Buffer.isBuffer(data)) return data;
-  if (data instanceof Uint8Array) return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  if (data instanceof ArrayBuffer) return Buffer.from(data);
-  throw new Error('expected binary data');
 }
 
 // Pixel size of an image; reads the PNG header directly (fast), falls back to nativeImage.
@@ -318,7 +312,7 @@ async function importImage(e, { path: src } = {}) {
   if (typeof src !== 'string' || !path.isAbsolute(src)) throw new Error('invalid path');
   ctx.assertPath(e.sender, src);
   const ext = path.extname(src).toLowerCase();
-  if (!IMAGE_EXT.has(ext)) throw new Error('unsupported image type');
+  if (!IMAGE_EXT_SET.has(ext)) throw new Error('unsupported image type');
   const st = await fs.promises.stat(src);
   if (!st.isFile() || st.size > 200 * 1024 * 1024) throw new Error('invalid image file');
   const dst = path.join(assetsDir(), `${ctx.newId()}${ext}`);

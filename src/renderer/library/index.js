@@ -84,7 +84,18 @@ function showMenu(it) {
     [t('library.reveal'), () => kadr.invoke('library:reveal', it.id)],
     [t('library.delete'), () => kadr.invoke('library:delete', [it.id])],
   ];
-  document.querySelector('.ctx-menu')?.remove();
+  const prev = document.querySelector('.ctx-menu');
+  if (prev) prev.closeMenu ? prev.closeMenu() : prev.remove();
+  let closed = false;
+  const closeMenu = () => {
+    if (closed) return;
+    closed = true;
+    menu.remove();
+    removeEventListener('pointerdown', onOutside, true);
+  };
+  const onOutside = (e) => {
+    if (!menu.contains(e.target)) closeMenu();
+  };
   const menu = el(
     'div.ctx-menu.panel',
     { style: { position: 'fixed', left: `${lastPointer.x}px`, top: `${lastPointer.y}px`, padding: '5px', zIndex: 100, minWidth: '190px' } },
@@ -94,7 +105,7 @@ function showMenu(it) {
         {
           style: { display: 'flex', width: '100%', justifyContent: 'flex-start', border: 'none', boxShadow: 'none', background: 'transparent' },
           onclick: () => {
-            menu.remove();
+            closeMenu();
             fn();
           },
         },
@@ -102,11 +113,12 @@ function showMenu(it) {
       )
     )
   );
+  menu.closeMenu = closeMenu;
   document.body.append(menu);
   const r = menu.getBoundingClientRect();
   if (r.right > innerWidth) menu.style.left = `${innerWidth - r.width - 6}px`;
   if (r.bottom > innerHeight) menu.style.top = `${innerHeight - r.height - 6}px`;
-  setTimeout(() => addEventListener('pointerdown', (e) => !menu.contains(e.target) && menu.remove(), { once: true }), 0);
+  setTimeout(() => !closed && addEventListener('pointerdown', onOutside, true), 0);
 }
 
 const lastPointer = { x: 0, y: 0 };
@@ -157,14 +169,18 @@ addEventListener('keydown', async (e) => {
   }
   if ((e.key === 'Backspace' || e.key === 'Delete') && selected.size) kadr.invoke('library:delete', [...selected]);
   else if (e.key === 'Enter' && selected.size) [...selected].forEach((id) => kadr.invoke('library:open', id));
-  else if (mod && e.key.toLowerCase() === 'c' && selected.size === 1) {
+  else if (mod && (e.code === 'KeyC' || e.key?.toLowerCase() === 'c') && selected.size === 1) {
     await kadr.invoke('library:copy', [...selected][0]);
     toast(t('notify.copied'));
-  } else if (mod && e.key.toLowerCase() === 'f') search.focus();
-  else if (mod && e.key.toLowerCase() === 'a') {
+  } else if (mod && (e.code === 'KeyF' || e.key?.toLowerCase() === 'f')) search.focus();
+  else if (mod && (e.code === 'KeyA' || e.key?.toLowerCase() === 'a')) {
     items.forEach((i) => selected.add(i.id));
     render();
-  } else if (e.key === 'Escape') kadr.invoke('win:close');
+  } else if (e.key === 'Escape') {
+    const openMenu = document.querySelector('.ctx-menu');
+    if (openMenu) openMenu.closeMenu ? openMenu.closeMenu() : openMenu.remove();
+    else kadr.invoke('win:close');
+  }
 });
 
 kadr.on('library:changed', load);

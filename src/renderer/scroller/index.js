@@ -2,11 +2,11 @@
 import { kadr, initPage, t, $ } from '../../shared/ui.js';
 import { Stitcher } from './stitch.js';
 
-// Worker listeners are attached before any await so main never races us.
+// Push listeners are attached before any await so main never races us.
 const pending = [];
-let workerHandler = null;
-for (const ch of ['scroll:init', 'scroll:grab', 'scroll:finish']) {
-  kadr.on(ch, (msg) => (workerHandler ? workerHandler(ch, msg) : pending.push([ch, msg])));
+let messageHandler = null;
+for (const ch of ['scroll:init', 'scroll:grab', 'scroll:finish', 'scroll:ready', 'scroll:progress', 'scroll:message']) {
+  kadr.on(ch, (msg) => (messageHandler ? messageHandler(ch, msg) : pending.push([ch, msg])));
 }
 
 const { params } = await initPage();
@@ -27,23 +27,26 @@ function setupPanel() {
   const thumb = $('#thumb');
   const tctx = thumb.getContext('2d');
 
-  kadr.on('scroll:ready', () => {
-    $('#start').disabled = false;
-    $('#done').disabled = false;
-  });
-  kadr.on('scroll:progress', (p) => {
-    $('#progress').textContent = t('scroll.progress', { h: p.height });
-    if (p.thumb) {
-      const img = new Image();
-      img.onload = () => {
-        thumb.width = img.width;
-        thumb.height = img.height;
-        tctx.drawImage(img, 0, 0);
-      };
-      img.src = p.thumb;
+  messageHandler = (ch, msg) => {
+    if (ch === 'scroll:ready') {
+      $('#start').disabled = false;
+      $('#done').disabled = false;
+    } else if (ch === 'scroll:progress') {
+      $('#progress').textContent = t('scroll.progress', { h: msg.height });
+      if (msg.thumb) {
+        const img = new Image();
+        img.onload = () => {
+          thumb.width = img.width;
+          thumb.height = img.height;
+          tctx.drawImage(img, 0, 0);
+        };
+        img.src = msg.thumb;
+      }
+    } else if (ch === 'scroll:message') {
+      $('#hint').textContent = msg;
     }
-  });
-  kadr.on('scroll:message', (m) => ($('#hint').textContent = m));
+  };
+  pending.splice(0).forEach(([ch, msg]) => messageHandler(ch, msg));
   $('#start').addEventListener('click', () => {
     $('#start').classList.add('hidden');
     $('#done').classList.remove('hidden');
@@ -56,7 +59,13 @@ function setupPanel() {
   $('#cancel').addEventListener('click', () => kadr.invoke('scroll:cancel'));
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape') kadr.invoke('scroll:cancel');
-    if (e.key === 'Enter') kadr.invoke('scroll:finish');
+    if (e.key === 'Enter') {
+      if (!$('#start').classList.contains('hidden')) {
+        if (!$('#start').disabled) $('#start').click();
+      } else if (!$('#done').disabled) {
+        $('#done').click();
+      }
+    }
   });
 }
 
@@ -137,7 +146,7 @@ function setupWorker() {
     return { data: new Uint8Array(await blob.arrayBuffer()), scale };
   }
 
-  workerHandler = async (ch, msg) => {
+  messageHandler = async (ch, msg) => {
     try {
       if (ch === 'scroll:init') reply(msg.id, await init(msg));
       else if (ch === 'scroll:grab') reply(msg.id, await grab(msg));
@@ -147,5 +156,5 @@ function setupWorker() {
       reply(msg.id, null, String(e.message || e));
     }
   };
-  pending.splice(0).forEach(([ch, msg]) => workerHandler(ch, msg));
+  pending.splice(0).forEach(([ch, msg]) => messageHandler(ch, msg));
 }

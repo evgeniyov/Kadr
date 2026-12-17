@@ -1,6 +1,7 @@
 // Recording source picker: Screen / Window / Area, audio and video options.
 import { initPage, t, $, $$, el, kadr, isMac, isWin, setSettings, getSettings, formatAccelerator } from '../../../shared/ui.js';
 import { icon } from '../shared/icons.js';
+import { RECORDING_FORMATS, RECORDING_FPS, RECORDING_QUALITIES, RECORDING_COUNTDOWNS, enumerateMicrophones, formatMicrophoneOptions } from '../shared/options.mjs';
 
 const { params } = await initPage({
   onSettings: (s, patch) => {
@@ -16,7 +17,8 @@ const state = {
   screens: null,
   windows: null,
   loading: null,
-  sourceError: null,
+  sourceErrors: { screen: null, window: null },
+  sourceToken: { screen: 0, window: 0 },
   displayId: rs().lastDisplayId,
   windowId: null,
   windowName: rs().lastWindowName || '',
@@ -79,16 +81,16 @@ function renderSource() {
 const loadingView = () => el('div.placeholder', el('span.spinner'), el('span', t('recorder.loading')));
 const emptyView = (text, iconName = 'screen') => el('div.placeholder', icon(iconName, 'big'), el('span', text));
 
-function sourceErrorView() {
-  if (state.sourceError?.error === 'screen-permission') {
+function sourceErrorView(err) {
+  if (err?.error === 'screen-permission') {
     state.perms.screen = 'denied';
     return permissionCard();
   }
-  return emptyView(t('recorder.error.capture', { msg: state.sourceError?.message || '' }), 'warning');
+  return emptyView(t('recorder.error.capture', { msg: err?.message || '' }), 'warning');
 }
 
 function screensView() {
-  if (state.sourceError) return sourceErrorView();
+  if (state.sourceErrors.screen) return sourceErrorView(state.sourceErrors.screen);
   if (!state.screens) return loadingView();
   if (!state.screens.length) return emptyView(t('recorder.screen.empty'));
   const wrap = el(`div.screens${state.screens.length === 1 ? '.single' : ''}`);
@@ -133,7 +135,7 @@ function windowsView() {
 }
 
 function renderWindowGrid(grid) {
-  if (state.sourceError) return grid.replaceChildren(sourceErrorView());
+  if (state.sourceErrors.window) return grid.replaceChildren(sourceErrorView(state.sourceErrors.window));
   if (!state.windows) return grid.replaceChildren(loadingView());
   if (!state.windows.length) return grid.replaceChildren(emptyView(t('recorder.window.empty'), 'window'));
   const q = state.filter.trim().toLowerCase();
@@ -199,7 +201,8 @@ function regionView() {
 function permissionCard() {
   const recheck = async () => {
     state.perms = await kadr.invoke('app:permissions');
-    state.sourceError = null;
+    state.sourceErrors.screen = null;
+    state.sourceErrors.window = null;
     refreshAll();
   };
   return el(
@@ -218,13 +221,15 @@ function permissionCard() {
 
 async function loadSources(kind) {
   if (needsScreenPermission()) return renderSource();
+  const token = ++state.sourceToken[kind];
   state.loading = kind;
   if (kind === 'window') state.windows = null;
-  state.sourceError = null;
+  state.sourceErrors[kind] = null;
   renderSource();
   const res = await kadr.invoke('recorder:sources', kind);
+  if (token !== state.sourceToken[kind]) return;
   state.loading = null;
-  if (!Array.isArray(res)) state.sourceError = res || { error: 'capture' };
+  if (!Array.isArray(res)) state.sourceErrors[kind] = res || { error: 'capture' };
   else if (kind === 'window') {
     state.windows = res;
     if (!res.some((w) => w.id === state.windowId)) state.windowId = res.find((w) => w.name === state.windowName)?.id || null;
@@ -232,7 +237,7 @@ async function loadSources(kind) {
     state.screens = res;
     if (!res.some((s) => String(s.displayId) === String(state.displayId))) state.displayId = (res.find((s) => s.primary) || res[0])?.displayId ?? null;
   }
-  if (state.mode === kind || (kind === 'screen' && state.mode === 'screen')) renderSource();
+  if (state.mode === kind) renderSource();
   renderFooter();
 }
 
@@ -267,12 +272,7 @@ const FAKE_DEVICES = [
 ];
 
 async function refreshDevices() {
-  try {
-    const list = fakeDevices ? FAKE_DEVICES : await navigator.mediaDevices.enumerateDevices();
-    state.devices = list.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'communications');
-  } catch {
-    state.devices = [];
-  }
+  state.devices = await enumerateMicrophones(fakeDevices ? FAKE_DEVICES : null);
   renderAudio();
 }
 
@@ -281,15 +281,13 @@ function deviceSelect() {
   const sel = el('select.input.device', {
     onchange: (e) => setSettings({ recording: { micDeviceId: e.target.value } }),
   });
-  if (!state.devices.some((d) => d.deviceId === 'default')) sel.append(el('option', { value: 'default' }, t('recorder.audio.micDefault')));
-  let n = 0;
-  for (const d of state.devices) {
-    let label = d.label;
-    if (d.deviceId === 'default') label = label ? `${t('recorder.audio.micDefault')} — ${label.replace(/^[^-–—]+[-–—]\s*/, '')}` : t('recorder.audio.micDefault');
-    else if (!label) label = t('recorder.audio.micUnnamed', { n: ++n });
-    sel.append(el('option', { value: d.deviceId }, label));
-  }
-  sel.value = [...sel.options].some((o) => o.value === current) ? current : 'default';
+  const opts = formatMicrophoneOptions(state.devices, {
+    defaultLabel: t('recorder.audio.micDefault'),
+    unnamedLabel: (n) => t('recorder.audio.micUnnamed', { n }),
+    currentId: current,
+  });
+  for (const [value, label] of opts) sel.append(el('option', { value }, label));
+  sel.value = opts.some(([v]) => v === current) ? current : 'default';
   return sel;
 }
 
@@ -336,7 +334,7 @@ function renderVideo() {
   const quality = el(
     'select.input.sm',
     { onchange: (e) => set('quality')(e.target.value) },
-    ['low', 'medium', 'high', 'max'].map((q) => el('option', { value: q, selected: q === s.quality }, t(`recorder.quality.${q}`))),
+    RECORDING_QUALITIES.map((q) => el('option', { value: q, selected: q === s.quality }, t(`recorder.quality.${q}`))),
   );
   const cursor = row('cursor', t('recorder.options.cursor'), toggle(true, () => {}, { disabled: !info.cursorControl }));
   if (!info.cursorControl) {
@@ -346,14 +344,14 @@ function renderVideo() {
   }
   $('#video').replaceChildren(
     el('div.group-title', t('recorder.options.title')),
-    row('film', t('recorder.options.format'), seg([['mp4', 'MP4'], ['webm', 'WebM']], s.format, set('format'))),
-    row('gauge', t('recorder.options.fps'), seg([[24, '24'], [30, '30'], [60, '60']], s.fps, (v) => set('fps')(Number(v)))),
+    row('film', t('recorder.options.format'), seg(RECORDING_FORMATS, s.format, set('format'))),
+    row('gauge', t('recorder.options.fps'), seg(RECORDING_FPS, s.fps, (v) => set('fps')(Number(v)))),
     row('quality', t('recorder.options.quality'), quality),
     row(
       'timer',
       t('recorder.options.countdown'),
       seg(
-        [[0, t('recorder.options.off')], ...[3, 5, 10].map((n) => [n, t('recorder.options.seconds', { n })])],
+        RECORDING_COUNTDOWNS.map((n) => [n, n === 0 ? t('recorder.options.off') : t('recorder.options.seconds', { n })]),
         s.countdown,
         (v) => set('countdown')(Number(v)),
       ),

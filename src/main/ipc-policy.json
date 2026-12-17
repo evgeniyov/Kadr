@@ -251,7 +251,6 @@
       "overlay:cancel",
       "overlay:copy-color",
       "overlay:done",
-      "overlay:frozen",
       "overlay:ready",
       "settings:get",
       "win:close",
@@ -259,10 +258,8 @@
     ],
     "send": [],
     "on": [
-      "overlay:image",
       "overlay:reset",
       "overlay:start",
-      "overlay:windows",
       "settings:changed"
     ],
     "internal": []

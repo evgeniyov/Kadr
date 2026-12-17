@@ -6,6 +6,7 @@ const path = require('path');
 const protocol = require('./protocol');
 const activate = require('./activate');
 const security = require('./security');
+const { OPENABLE_RE } = require('./media-types');
 
 protocol.registerSchemeAsPrivileged();
 
@@ -20,7 +21,6 @@ app.on('window-all-closed', () => {});
 
 // Files opened with Kadr ("Open With", double click, drop on the Dock icon) and kadr://
 // deep links may arrive before the app is ready; queue them until the modules are loaded.
-const OPENABLE = /\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|mp4|mov|m4v|webm|mkv|avi)$/i;
 const pendingFiles = [];
 function handleFile(file) {
   const tray = require('./context').modules.tray;
@@ -30,7 +30,7 @@ function handleFile(file) {
 // Windows passes files on the command line.
 function filesFromArgv(argv) {
   const fs = require('fs');
-  return argv.slice(1).filter((a) => !a.startsWith('-') && OPENABLE.test(a) && fs.existsSync(a));
+  return argv.slice(1).filter((a) => !a.startsWith('-') && OPENABLE_RE.test(a) && fs.existsSync(a));
 }
 app.on('open-file', (e, file) => {
   e.preventDefault();

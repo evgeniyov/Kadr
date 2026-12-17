@@ -70,9 +70,15 @@ export class LassoTool {
     this.app.pixelSelection.apply(m, mode);
   }
 
+  #stopAnts() {
+    clearTimeout(this._antsTimer);
+    this._antsTimer = 0;
+  }
+
   #closePolygon() {
     const poly = this.poly;
     this.poly = null;
+    this.#stopAnts();
     if (!poly || poly.points.length < 3) return this.app.invalidate(false);
     const pts = poly.points;
     this.#commit(poly.mode, boundsOfPoints(pts), (g) => {
@@ -85,6 +91,7 @@ export class LassoTool {
     const app = this.app;
     if (p.meta) {
       this.poly = null;
+      this.#stopAnts();
       return app.pixelSelection.deselect();
     }
     if (this.shape === 'polygon') {
@@ -157,6 +164,7 @@ export class LassoTool {
     if (!this.busy) return false;
     this.drag = null;
     this.poly = null;
+    this.#stopAnts();
     this.app.invalidate(false);
     return true;
   }
@@ -175,7 +183,12 @@ export class LassoTool {
       g.arc(fx, fy, 4, 0, Math.PI * 2);
       g.fill();
       g.stroke();
-      requestAnimationFrame(() => app.invalidate(false));
+      if (!this._antsTimer) {
+        this._antsTimer = setTimeout(() => {
+          this._antsTimer = 0;
+          if (this.poly) app.invalidate(false);
+        }, 110);
+      }
       return;
     }
     const d = this.drag;

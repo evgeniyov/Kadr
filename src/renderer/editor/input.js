@@ -48,6 +48,8 @@ export function attachInput(app, actions) {
   vp.addEventListener('pointerdown', (e) => {
     if (e.target === app.dom.textarea) return;
     if (!app.layout) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== app.dom.textarea) active.blur?.();
     app.closePopovers?.();
     if (e.button === 1 || (e.button === 0 && spaceHeld)) {
       pan = { x: e.clientX, y: e.clientY };
@@ -109,6 +111,7 @@ export function attachInput(app, actions) {
 
   vp.addEventListener('dblclick', (e) => {
     if (e.target === app.dom.textarea) return;
+    if (['crop', 'lasso', 'wand'].includes(app.toolId)) return;
     const p = pointer(e);
     const o = app.hitTest(p, 'all');
     if (o && (o.type === 'text' || o.type === 'counter')) app.textEditor.begin(o);
@@ -116,6 +119,7 @@ export function attachInput(app, actions) {
 
   vp.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (app.toolId === 'crop') return;
     const p = pointer(e);
     const o = app.hitTest(p, 'all');
     if (o) app.select(o.id);

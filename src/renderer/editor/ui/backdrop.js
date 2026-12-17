@@ -39,7 +39,7 @@ export class BackdropPanel {
 
   render() {
     const a = document.activeElement;
-    if (a && this.host.contains(a) && a.type === 'range') return;
+    if (a && this.host.contains(a) && (a.type === 'range' || a.type === 'color')) return;
     const app = this.app;
     const bd = app.backdrop;
     const show = this.visible && bd.enabled;

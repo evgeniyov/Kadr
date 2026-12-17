@@ -11,8 +11,8 @@ const post = require('./post');
 const ui = require('./windows');
 const plan = require('../../renderer/recorder/shared/export-plan.mjs');
 const { sanitizeSpec } = require('./export-spec');
+const { VIDEO_EXT_SET } = require('../media-types');
 
-const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.ogv']);
 const editors = new Map(); // webContents.id → { win, file, raw, job: AbortController | null }
 const linksByOwner = new Map(); // webContents.id → Set<link path>
 
@@ -26,7 +26,7 @@ const videosDir = () => path.join(ctx.paths.tmp, 'videos');
 // the renderer that asked for it. Range requests pass through net.fetch → seeking works.
 function videoUrl(file, owner) {
   const ext = path.extname(file).toLowerCase();
-  if (!VIDEO_EXT.has(ext) || !fs.existsSync(file)) return null;
+  if (!VIDEO_EXT_SET.has(ext) || !fs.existsSync(file)) return null;
   fs.mkdirSync(videosDir(), { recursive: true });
   const link = path.join(videosDir(), `${ctx.newId()}${ext}`);
   let made = false;

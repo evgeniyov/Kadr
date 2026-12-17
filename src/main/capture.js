@@ -475,24 +475,8 @@ function playShutter() {
   }
 }
 
-async function encodeForSave(img, format, quality) {
-  if (format === 'jpg') return { data: img.toJPEG(quality), ext: 'jpg' };
-  if (format === 'webp') {
-    // No native WebP encoder in Electron's main process — use ffmpeg.
-    try {
-      const src = path.join(ctx.paths.tmp, `${ctx.newId()}.png`);
-      const dst = src.replace(/\.png$/, '.webp');
-      fs.writeFileSync(src, img.toPNG());
-      await require('./ffmpeg').run(['-i', src, '-c:v', 'libwebp', '-quality', String(quality), '-lossless', quality >= 100 ? '1' : '0', dst]);
-      const data = fs.readFileSync(dst);
-      fs.promises.unlink(src).catch(() => {});
-      fs.promises.unlink(dst).catch(() => {});
-      return { data, ext: 'webp' };
-    } catch (e) {
-      console.warn('[capture] webp encode failed, saving png', e.message);
-    }
-  }
-  return { data: img.toPNG(), ext: 'png' };
+function encodeForSave(img, format, quality) {
+  return require('./basics').encodeImageForSave(img, format, quality);
 }
 
 /**
@@ -518,22 +502,29 @@ async function deliver(img, meta = {}, options = {}, { usePrepared = false } = {
   if (s.afterCapture === 'editor' && usePrepared && meta.source !== 'window' && editor?.hasPrepared?.()) {
     const id = ctx.newId();
     const imagePath = useLibrary ? library.pathFor(id) : path.join(ctx.paths.captures, `${id}.png`);
+    const slot = useLibrary && library.reserve ? library.reserve(id) : null;
     const { width, height } = img.getSize();
-    const win = editor.openEditor({
-      imagePath,
-      scale,
-      meta: { ...meta, scale, libraryId: useLibrary ? id : null },
-      options,
-      usePrepared: true,
-      pixels: { width, height, data: img.toBitmap() },
-    });
-    playShutter();
-    await shown(win, 600);
-    const png = img.toPNG();
-    if (useLibrary) await library.add(png, { ...meta, scale }, { id });
-    else await fs.promises.writeFile(imagePath, png);
-    await copyAndSave(s, img, png, meta, autoCopy);
-    return { imagePath, libraryId: useLibrary ? id : null };
+    try {
+      const win = editor.openEditor({
+        imagePath,
+        scale,
+        meta: { ...meta, scale, libraryId: useLibrary ? id : null },
+        options,
+        usePrepared: true,
+        pixels: { width, height, data: img.toBitmap() },
+      });
+      playShutter();
+      await shown(win, 600);
+      const png = img.toPNG();
+      if (slot) await slot.commit(png, { ...meta, scale });
+      else if (useLibrary) await library.add(png, { ...meta, scale }, { id });
+      else await fs.promises.writeFile(imagePath, png);
+      await copyAndSave(s, img, png, meta, autoCopy);
+      return { imagePath, libraryId: useLibrary ? id : null };
+    } catch (e) {
+      slot?.abort();
+      throw e;
+    }
   }
 
   const png = img.toPNG();

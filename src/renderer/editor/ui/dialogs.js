@@ -38,7 +38,7 @@ export function showOcrResult(anchor, res) {
         'div.pop-row.end',
         translateBtn,
         el('div.spacer'),
-        el('button.btn', { onclick: () => copyText(text.replace(/\s*\n\s*/g, ' ')) }, t('editor.ocr.copyOneLine')),
+        el('button.btn', { onclick: () => copyText(area.value.replace(/\s*\n\s*/g, ' ')) }, t('editor.ocr.copyOneLine')),
         el('button.btn.primary', { onclick: () => copyText(area.value) }, iconNode('copy'), t('editor.ocr.copy')),
       ),
       translation,
@@ -187,12 +187,20 @@ export function openResizeDialog(app, onApply) {
 export function openBgPopover(app, { value, onInput, onHoles, onCancel }) {
   const vp = app.dom.viewport.getBoundingClientRect();
   let timer = 0;
+  let closed = false;
+  const cancelTimer = () => {
+    clearTimeout(timer);
+    timer = 0;
+  };
   const out = el('span.range-value', String(value));
   const input = el('input.range', { type: 'range', min: 0, max: 255, step: 1, value });
   input.addEventListener('input', () => {
     out.textContent = input.value;
-    clearTimeout(timer);
-    timer = setTimeout(() => onInput(+input.value), 90);
+    cancelTimer();
+    timer = setTimeout(() => {
+      timer = 0;
+      if (!closed) onInput(+input.value);
+    }, 90);
   });
   let ref;
   const body = el(
@@ -200,13 +208,20 @@ export function openBgPopover(app, { value, onInput, onHoles, onCancel }) {
     el('div.pop-title', t('editor.bg.title')),
     el('div.bg-hint', t('editor.bg.hint')),
     el('div.pop-row', el('span.prop-label', t('editor.bg.tolerance')), input, out),
-    el('label.pop-row.check-row', el('input', { type: 'checkbox', onchange: (e) => onHoles?.(e.target.checked) }), el('span', t('editor.bg.holes'))),
+    el('label.pop-row.check-row', el('input', { type: 'checkbox', onchange: (e) => !closed && onHoles?.(e.target.checked) }), el('span', t('editor.bg.holes'))),
     el(
       'div.pop-row.end',
       el('button.btn', { onclick: () => (ref.close(), onCancel?.()) }, t('common.cancel')),
       el('button.btn.primary', { onclick: () => ref.close() }, t('editor.bg.done')),
     ),
   );
-  ref = openPopover(null, body, { className: 'bg-popover', at: { x: vp.left + vp.width / 2 - 160, y: vp.top + 4 } });
+  ref = openPopover(null, body, {
+    className: 'bg-popover',
+    at: { x: vp.left + vp.width / 2 - 160, y: vp.top + 4 },
+    onClose: () => {
+      closed = true;
+      cancelTimer();
+    },
+  });
   return ref;
 }

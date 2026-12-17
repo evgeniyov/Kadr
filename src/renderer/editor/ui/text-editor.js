@@ -1,6 +1,7 @@
 // In-place text editing: a transparent <textarea> over the canvas provides the caret and
 // selection while the object itself is rendered live underneath (WYSIWYG).
 import { layoutText, counterGeometry, textFont, LINE_HEIGHT, measure } from '../objects/text.js';
+import { contrastColor } from '../color.js';
 
 export class TextEditor {
   constructor(app, textarea, { save } = {}) {
@@ -27,7 +28,7 @@ export class TextEditor {
     this.before = o[this.field] || '';
     this.ta.value = this.before;
     this.ta.classList.remove('hidden');
-    this.ta.style.caretColor = o.type === 'text' && o.style !== 'box' ? o.color : '#fff';
+    this.ta.style.caretColor = o.type === 'text' && o.style !== 'box' ? o.color : contrastColor(o.color);
     this.app.select(o.id);
     this.position();
     this.ta.focus();
@@ -59,7 +60,7 @@ export class TextEditor {
     const s = this.ta.style;
     s.left = `${sx}px`;
     s.top = `${sy}px`;
-    s.font = textFont(fs);
+    s.font = textFont(fs, this.obj.weight || 600);
     s.lineHeight = `${G.lh * vs}px`;
     s.width = `${Math.ceil(G.width * vs + fs * 1.2 + 4)}px`;
     s.height = `${Math.ceil(G.lines.length * G.lh * vs + 2)}px`;

@@ -271,7 +271,7 @@ async function permissions() {
 
 /** On-device translation is available (macOS 26+ with the helper). Sync. */
 function canTranslate() {
-  return process.platform === 'darwin' && Number(require('os').release().split('.')[0]) >= 25 && !!platformBackend()?.translate && capabilities().ocr;
+  return u.macosMajor() >= 26 && !!platformBackend()?.translate && capabilities().ocr;
 }
 
 const translation = {

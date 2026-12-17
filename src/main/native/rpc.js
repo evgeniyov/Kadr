@@ -58,8 +58,8 @@ class RpcClient {
 
   async call(cmd, args = {}, { timeout } = {}) {
     clearTimeout(this.idleTimer);
-    this.onCall?.(cmd);
     const proc = await this.ensure();
+    this.onCall?.(cmd);
     try {
       return await this.send(proc, cmd, args, timeout || this.defaultTimeout);
     } finally {

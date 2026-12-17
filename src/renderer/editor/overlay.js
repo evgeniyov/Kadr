@@ -59,7 +59,7 @@ export function drawOverlay(app, g) {
       g.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w), Math.round(r.h));
       g.setLineDash([]);
     }
-    if (o.type === 'conceal' && o.textOnly && o.ocrKey !== rectKey(o)) {
+    if (o.type === 'conceal' && o.textOnly && o.ocrKey !== rectKey(o) && app.ocrInFlight?.has(o.id)) {
       const [x, y] = app.toScreen(o.x + o.w / 2, o.y + o.h / 2);
       g.fillStyle = 'rgba(20,20,22,0.8)';
       g.beginPath();

@@ -87,14 +87,24 @@ export class Stitcher {
     // Drop the previous frame's footer from the stitched content.
     const footerStart = h - bottom;
     if (this.lastTo > footerStart) {
-      const last = this.chunks[this.chunks.length - 1];
-      const cut = this.lastTo - footerStart;
-      if (last && last.height > cut) {
-        this.chunks[this.chunks.length - 1] = sliceRows(last, 0, last.height - cut);
-        this.total -= cut;
-        this._rebuildThumbTail();
+      let cut = Math.min(this.lastTo - footerStart, this.total);
+      let trimmed = 0;
+      while (cut > 0 && this.chunks.length) {
+        const last = this.chunks[this.chunks.length - 1];
+        if (last.height > cut) {
+          this.chunks[this.chunks.length - 1] = sliceRows(last, 0, last.height - cut);
+          this.total -= cut;
+          trimmed += cut;
+          cut = 0;
+        } else {
+          this.chunks.pop();
+          this.total -= last.height;
+          trimmed += last.height;
+          cut -= last.height;
+        }
       }
-      this.lastTo = footerStart;
+      if (trimmed > 0) this._rebuildThumbTail();
+      this.lastTo -= trimmed;
     }
 
     const from = Math.max(top, this.lastTo - dy);

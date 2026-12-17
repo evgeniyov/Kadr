@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const policy = require('./ipc-policy.json');
+const { SAVE_EXTS } = require('./media-types');
 
 function pageUrl(page) { return `kadr://app/renderer/${page}/index.html`; }
 function trustedSender(event, entry) {
@@ -42,7 +43,7 @@ function safeBase(name) {
   return name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/^\.+/, '').trim().slice(0, 160) || 'Kadr';
 }
 function safeExtension(ext) {
-  if (!['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm'].includes(ext)) throw new Error('Unsupported file extension');
+  if (!SAVE_EXTS.has(ext)) throw new Error('Unsupported file extension');
   return ext;
 }
 function assertSettingsPatch(page, patch) {

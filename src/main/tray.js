@@ -6,6 +6,7 @@ const fs = require('fs');
 const { Tray, Menu, nativeImage, app, dialog } = require('electron');
 const clip = require('./clip');
 const ctx = require('./context');
+const { IMAGE_EXTS, VIDEO_EXTS, VIDEO_RE } = require('./media-types');
 
 let tray = null;
 let recState = { status: 'idle' };
@@ -37,9 +38,6 @@ function formatElapsed(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'heic', 'heif'];
-const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
-
 // One "Open…" for everything Kadr can edit: images → image editor, videos → video editor.
 async function openFile() {
   const res = await dialog.showOpenDialog({
@@ -53,17 +51,15 @@ async function openFile() {
   if (!res.canceled) res.filePaths.forEach(openAnyFile);
 }
 
-const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|gif)$/i;
-
 async function openVideo() {
-  const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'gif'] }] });
+  const res = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Video', extensions: [...VIDEO_EXTS, 'gif'] }] });
   if (res.canceled || !res.filePaths[0]) return;
   ctx.modules.recording?.openVideoEditor?.(res.filePaths[0]);
 }
 
 // Open any dropped / double-clicked file: videos → video editor, images → image editor.
 function openAnyFile(file) {
-  if (VIDEO_EXT.test(file) && !/\.gif$/i.test(file) && ctx.modules.recording?.openVideoEditor) return ctx.modules.recording.openVideoEditor(file);
+  if (VIDEO_RE.test(file) && ctx.modules.recording?.openVideoEditor) return ctx.modules.recording.openVideoEditor(file);
   return openImageFile(file);
 }
 
@@ -94,6 +90,7 @@ function buildMenu() {
   const rec = ctx.modules.recording;
   const recording = ['recording', 'paused', 'countdown', 'processing'].includes(recState.status);
   const pins = ctx.modules.pin?.count?.() || 0;
+  const clickThroughPins = ctx.modules.pin?.hasClickThrough?.() || false;
 
   const template = [
     { label: t('action.area'), accelerator: accel('area'), click: capture('area') },
@@ -126,6 +123,7 @@ function buildMenu() {
     { label: t('action.openClipboard'), accelerator: accel('openClipboard'), click: openClipboard },
     { label: t('action.pinClipboard'), accelerator: accel('pinClipboard'), click: pinClipboard },
     { label: t('action.openFile'), click: openFile },
+    ...(clickThroughPins ? [{ label: t('pin.unlockAll'), click: () => ctx.modules.pin.unlockAll() }] : []),
     ...(pins ? [{ label: t('pin.closeAll'), click: () => ctx.modules.pin.closeAll() }] : []),
     { type: 'separator' },
     { label: t('action.library'), accelerator: accel('library'), click: () => ctx.modules.library?.openWindow() },

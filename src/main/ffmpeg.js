@@ -22,11 +22,27 @@ function run(args, { onStderr, signal } = {}) {
     if (signal?.aborted) return reject(abortError());
     const bin = ffmpegPath();
     const p = spawn(bin, ['-hide_banner', '-nostdin', '-y', ...args], { windowsHide: true });
-    let stderr = '';
+    let head = '';
+    let tail = '';
+    let lineBuf = '';
+    const HEAD_LIMIT = 12000;
+    const TAIL_LIMIT = 12000;
+    const collectStderr = () => (head.length < HEAD_LIMIT || !tail ? head : `${head}\n...\n${tail}`);
     p.stderr.on('data', (d) => {
       const s = d.toString();
-      stderr = (stderr + s).slice(-20000);
-      if (onStderr) s.split(/\r?\n/).forEach((l) => l && onStderr(l));
+      if (head.length < HEAD_LIMIT) {
+        const room = HEAD_LIMIT - head.length;
+        head += s.slice(0, room);
+        if (s.length > room) tail = (tail + s.slice(room)).slice(-TAIL_LIMIT);
+      } else {
+        tail = (tail + s).slice(-TAIL_LIMIT);
+      }
+      if (onStderr) {
+        lineBuf += s;
+        const parts = lineBuf.split(/\r\n|\r|\n/);
+        lineBuf = parts.pop();
+        for (const l of parts) if (l) onStderr(l);
+      }
     });
     const abort = () => p.kill('SIGKILL');
     const cleanup = () => signal?.removeEventListener('abort', abort);
@@ -36,9 +52,11 @@ function run(args, { onStderr, signal } = {}) {
     });
     p.on('close', (code) => {
       cleanup();
+      if (onStderr && lineBuf) onStderr(lineBuf);
+      const stderr = collectStderr();
       if (signal?.aborted) reject(abortError());
       else if (code === 0) resolve({ code, stderr });
-      else reject(Object.assign(new Error(`ffmpeg exited with ${code}: ${stderr.split('\n').slice(-4).join(' ')}`), { code, stderr }));
+      else reject(Object.assign(new Error(`ffmpeg exited with ${code}: ${stderr.split(/\r\n|\r|\n/).slice(-4).join(' ')}`), { code, stderr }));
     });
     if (signal) {
       signal.addEventListener('abort', abort, { once: true });

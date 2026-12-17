@@ -90,7 +90,11 @@ function register() {
   if (!ctx.isMac) return;
   startedWithoutScreen = !screenGranted();
 
-  app.on('before-quit', () => {
+  app.on('browser-window-focus', () => {
+    quitByUser = false;
+  });
+
+  app.on('will-quit', () => {
     // An outside quit (System Settings' "Quit & Reopen", Dock) of an app that started without
     // Screen Recording access: that is the permission restart — make sure we come back.
     if (startedWithoutScreen && !quitByUser && app.isPackaged) spawnRelauncher();
