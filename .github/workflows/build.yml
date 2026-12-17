@@ -92,9 +92,15 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: brew install meson
+      - name: Install Meson and Ninja
+        run: |
+          python3 -m pip install --user --break-system-packages meson ninja
+          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
       - if: matrix.arch == 'x64'
-        run: brew install nasm
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+        run: command -v nasm >/dev/null || brew install nasm
       - run: npm ci
       - run: npm run build:ffmpeg
       - run: npm test
