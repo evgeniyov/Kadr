@@ -1,5 +1,18 @@
 # Kadr changelog
 
+## 1.0.17, 17 December 2026
+
+- Fixed startup races when the selection overlay, scrolling capture panel, or recording countdown receives a start message before initialization completes. Escape now cancels the overlay even if initialization is incomplete.
+- Fixed scrolling capture trimming sticky footers across multiple small scroll steps without duplicating rows. Pressing Enter in auto-scroll mode before starting now starts scrolling instead of canceling.
+- Fixed pinned click-through windows so you can restore mouse interaction from the tray menu. Fixed dragging from the corner preview thumbnail and added WebP support to preview saves.
+- Fixed image editor focus trapping after editing numeric inputs, backdrop color picker closing on drag, right- and bottom-edge pixelation transparency leaks, spotlight dim bleeding past rounded backdrop corners, duplicate text-only conceal OCR, infinite conceal spinner redraws, uncancelled background-removal debounce timers, and live text-editor caret contrast and font weight.
+- Fixed macOS WebM recordings with system audio only hanging FFmpeg on save. Buffered FFmpeg stderr lines across carriage returns and preserved probe headers on files with large metadata.
+- Fixed recorder panel errors leaking between the Window and Screen tabs, video editor speed preview, crop size-list updates, thumbnail cancellation on release, and Russian keyboard shortcuts in the library, pin, and video editor windows.
+- Fixed Settings hotkey recording leaving global shortcuts disabled after switching tabs, stale hotkey conflict indicators, opening uncreated default save folders, broken-path drag grants, and macOS relauncher spawning on a canceled quit.
+- Serialized fast-path library writes against early edits from the preloaded editor, fixed native helper idle recycling after cold-start Vision calls, and throttled polygonal lasso overlay redraws.
+- Consolidated media extension lists, MIME types, file drag-out, image save encoding, and shared recorder options, removed stale overlay IPC channels, and added an IPC allowlist contract test.
+- Updated transitive dependencies (`cross-spawn`, `minimatch`) to address known security advisories.
+
 ## 1.0.16, 22 November 2026
 
 - This is the first public release. The source code uses the MIT License.
