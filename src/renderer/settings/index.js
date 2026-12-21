@@ -1,5 +1,6 @@
 // Settings window: declarative schema → rows bound to settings keys.
 import { initPage, kadr, t, el, $, getSettings, setSettings, formatAccelerator, isMac, toast } from '../../shared/ui.js';
+import { resolutionSelect } from '../recorder/shared/resolution-select.js';
 import { RECORDING_FORMATS, RECORDING_FPS, RECORDING_QUALITIES, enumerateMicrophones, formatMicrophoneOptions } from '../recorder/shared/options.mjs';
 
 const ICONS = {
@@ -388,6 +389,7 @@ const TABS = {
       group('settings.group.video', [
         row('settings.rec.format', segmented('recording.format', RECORDING_FORMATS)),
         row('settings.rec.fps', segmented('recording.fps', RECORDING_FPS)),
+        row('recorder.options.resolution', resolutionSelect(), 'recorder.options.resolutionHint'),
         row(
           'settings.rec.quality',
           select(
@@ -554,6 +556,10 @@ async function renderTab(id) {
 const { params } = await initPage({
   onSettings: (s, patch, { langChanged }) => {
     if (langChanged) renderTab(currentTab);
+    else if (patch?.recording?.resolution !== undefined) {
+      const field = $('#recording-resolution');
+      if (field) field.value = String(s.recording.resolution);
+    }
   },
 });
 kadr.on('settings:tab', (tab) => renderTab(tab));

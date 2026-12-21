@@ -1,7 +1,7 @@
 'use strict';
 // Hidden real renderers, isolated userData, synthetic files and fake media devices only.
 // Run explicitly on a machine with a graphical session: npm run test:electron.
-const { app, session, nativeImage, dialog, globalShortcut } = require('electron');
+const { app, session, nativeImage, dialog, globalShortcut, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -116,6 +116,57 @@ async function editorRegressions(png, prepared) {
   console.log('PASS stale library save forks once, dirty capture/library close asks, Esc copies and closes');
 }
 
+async function recordingResolution() {
+  const recorder = ctx.modules.recording;
+  Object.assign(recorder._dev.options, {
+    fakeSources: true, fakeDevices: true, permissions: { screen: 'granted', microphone: 'granted' },
+  });
+  ctx.settings.set({ recording: {
+    saveFolder: path.join(tmp, 'video'), afterRecording: 'none', hideControlsWhileRecording: true,
+    mic: false, systemAudio: false, countdown: 0,
+  } });
+  const selector = "document.querySelector('#recording-resolution')";
+  const choose = (win, value) => win.webContents.executeJavaScript(`{
+    const select = ${selector};
+    select.value = '${value}';
+    select.dispatchEvent(new Event('change'));
+  }`);
+  const panel = recorder.openPanel();
+  await until(panel, `${selector}?.value === 'original'`);
+  const settings = ctx.createWindow('settings', { show: false, params: { tab: 'recording' } });
+  await until(settings, `${selector}?.value === 'original'`);
+  await choose(settings, 720);
+  await until(panel, `${selector}?.value === '720'`);
+  await choose(panel, 1080);
+  await until(settings, `${selector}?.value === '1080'`);
+
+  async function record(opts, expected) {
+    const started = new Promise((resolve) => {
+      function onState({ status }) {
+        if (status !== 'recording' && status !== 'idle') return;
+        recorder.events.off('state', onState);
+        resolve(status);
+      }
+      recorder.events.on('state', onState);
+    });
+    assert.deepEqual(await recorder._dev.start(opts), { ok: true });
+    assert.equal(await started, 'recording');
+    await wait(800);
+    const saved = await recorder.stop();
+    assert.equal(saved?.raw, false);
+    assert.deepEqual([saved.width, saved.height], expected);
+    console.log('PASS recorded', opts.mode, saved.video, saved.width, saved.height);
+  }
+  await record({ mode: 'screen', testDisplay: { width: 1440, height: 900, scaleFactor: 2 } }, [1728, 1080]);
+  await record({ mode: 'window', testDisplay: { width: 480, height: 320 } }, [480, 320]);
+  await record({
+    mode: 'region', resolution: 480, format: 'webm',
+    testDisplay: { width: 960, height: 640, scaleFactor: 2 },
+    region: { displayId: screen.getPrimaryDisplay().id, x: 80, y: 40, width: 480, height: 320 },
+  }, [720, 480]);
+  settings.destroy();
+}
+
 async function resetHotkeys() {
   const registered = new Set();
   const { register, unregister } = globalShortcut;
@@ -159,9 +210,8 @@ app.whenReady().then(async () => {
     cb(security.permissionAllowed(wc, ctx.entryFor(wc), permission, details)));
   protocol.handle({ appRoot: root, userData: ctx.paths.userData });
   ctx.modules = { basics: require('../../src/main/basics'), editor: require('../../src/main/editor'),
-    library: require('../../src/main/library'), ocr: require('../../src/main/ocr') };
+    library: require('../../src/main/library'), ocr: require('../../src/main/ocr'), recording: require('../../src/main/recording') };
   for (const module of Object.values(ctx.modules)) module.register();
-  ctx.handle('recorder:chunk', () => true);
   assert.equal(ctx.entryFor(null), undefined);
   const png = nativeImage.createFromBitmap(Buffer.from([0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255]), { width: 2, height: 2 }).toPNG();
   const input = path.join(tmp, 'fixture.png'); fs.writeFileSync(input, png);
@@ -252,15 +302,14 @@ app.whenReady().then(async () => {
   const clip = path.join(tmp, 'fixture.mp4');
   const encode = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=5:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', clip], { timeout: 20000 });
   assert.equal(encode.status, 0, encode.stderr?.toString());
-  const video = require('../../src/main/recording/editor'); video.register();
-  const videoWin = await video.openVideoEditor(clip);
+  const videoWin = await ctx.modules.recording.openVideoEditor(clip);
   assert(videoWin);
   await until(videoWin, '!!document.querySelector("video") && document.querySelector("video").readyState >= 2');
   const range = await videoWin.webContents.executeJavaScript(`(async () => { const v = document.querySelector('video'); const r = await fetch(v.src, { headers: { Range: 'bytes=10-29' } }); return [r.status, (await r.arrayBuffer()).byteLength, r.headers.get('Content-Range')]; })()`);
   assert.equal(range[0], 206); assert.equal(range[1], 20); assert(range[2].startsWith('bytes 10-29/'));
   console.log('PASS video editor playback and byte-range seek response');
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), resetHotkeys]) {
+  for (const probe of [() => editorRegressions(png, prepared), recordingResolution, resetHotkeys]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

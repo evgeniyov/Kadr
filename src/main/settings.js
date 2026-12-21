@@ -104,6 +104,7 @@ function baseDefaults() {
     recording: {
       format: 'mp4', // mp4 | webm
       fps: 30, // 24 | 30 | 60
+      resolution: 'original', // original or maximum short side in pixels
       quality: 'high', // low | medium | high | max
       mic: true,
       micDeviceId: 'default',

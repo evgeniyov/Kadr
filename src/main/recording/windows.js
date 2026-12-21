@@ -7,7 +7,7 @@ const { app, screen } = require('electron');
 const ctx = require('../context');
 
 const KIND = 'recorder';
-const PANEL_SIZE = { width: 640, height: 576 };
+const PANEL_SIZE = { width: 640, height: 596 };
 // Control bar window: the pill (PILL_H incl. shadow margin) sits at the bottom; the
 // transparent space above it is click-through and only hosts tooltips.
 const BAR_SIZE = { width: 340, height: 104 };

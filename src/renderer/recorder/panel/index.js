@@ -1,6 +1,7 @@
 // Recording source picker: Screen / Window / Area, audio and video options.
 import { initPage, t, $, $$, el, kadr, isMac, isWin, setSettings, getSettings, formatAccelerator } from '../../../shared/ui.js';
 import { icon } from '../shared/icons.js';
+import { resolutionSelect } from '../shared/resolution-select.js';
 import { RECORDING_FORMATS, RECORDING_FPS, RECORDING_QUALITIES, RECORDING_COUNTDOWNS, enumerateMicrophones, formatMicrophoneOptions } from '../shared/options.mjs';
 
 const { params } = await initPage({
@@ -346,6 +347,7 @@ function renderVideo() {
     el('div.group-title', t('recorder.options.title')),
     row('film', t('recorder.options.format'), seg(RECORDING_FORMATS, s.format, set('format'))),
     row('gauge', t('recorder.options.fps'), seg(RECORDING_FPS, s.fps, (v) => set('fps')(Number(v)))),
+    row('screen', t('recorder.options.resolution'), resolutionSelect()),
     row('quality', t('recorder.options.quality'), quality),
     row(
       'timer',
@@ -511,6 +513,7 @@ async function start(overrides = {}) {
     mode: state.mode,
     fps: s.fps,
     format: s.format,
+    resolution: s.resolution,
     quality: s.quality,
     countdown: s.countdown,
     mic: s.mic,

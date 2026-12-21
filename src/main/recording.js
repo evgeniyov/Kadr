@@ -225,6 +225,7 @@ function readOptions(input) {
     mode: ['screen', 'window', 'region'].includes(input.mode) ? input.mode : 'screen',
     fps: [24, 30, 60].includes(fps) ? fps : 30,
     format: pick('format') === 'webm' ? 'webm' : 'mp4',
+    resolution: enc.recordingResolution(pick('resolution')),
     quality: ['low', 'medium', 'high', 'max'].includes(pick('quality')) ? pick('quality') : 'high',
     countdown: clamp(Math.round(Number(pick('countdown')) || 0), 0, 10),
     mic: !!pick('mic'),
@@ -294,7 +295,12 @@ function workerParams(s) {
     }
     k = enc.fitScale(pw, ph, opts.fps);
   } else {
-    k = enc.fitScale(pw, ph, opts.fps);
+    const size = enc.recordingSize(pw, ph, opts.resolution, opts.fps);
+    // Let Chromium scale a whole display when the bounds are exact. A rounded
+    // aspect ratio can undershoot the requested size, so leave that to the worker.
+    k = target.mode === 'screen' && size.width * ph === size.height * pw
+      ? size.width / pw
+      : enc.fitScale(pw, ph, opts.fps);
   }
   return {
     sessionId: s.id,
@@ -308,6 +314,7 @@ function workerParams(s) {
     capture: { maxWidth: Math.round(pw * k), maxHeight: Math.round(ph * k) },
     fps: opts.fps,
     format: opts.format,
+    resolution: opts.resolution,
     quality: opts.quality,
     mic: { enabled: opts.mic, deviceId: opts.micDeviceId, volume: opts.micVolume },
     loopback: opts.systemAudio && s.audioVia === 'loopback',

@@ -1,5 +1,12 @@
 // Encoding rules shared by the main process (capture sizing, via require(esm))
 // and the recorder worker (codec string, bitrates).
+import { presetSize, SIZE_PRESETS } from './export-plan.mjs';
+
+export const RECORDING_RESOLUTIONS = SIZE_PRESETS.filter((p) => p === 'original' || typeof p === 'number');
+
+export function recordingResolution(value) {
+  return RECORDING_RESOLUTIONS.find((p) => p === value || String(p) === value) ?? 'original';
+}
 
 // H.264 levels we may request: max frame size (macroblocks) and max macroblocks/s.
 const H264_LEVELS = [
@@ -28,6 +35,12 @@ export function fitScale(w, h, fps = 30) {
   k = Math.min(k, Math.sqrt((maxMbs * 256) / (w * h)));
   while (k > 0.1 && macroblocks(even(w * k), even(h * k)) > maxMbs) k *= 0.98;
   return k;
+}
+
+export function recordingSize(width, height, resolution, fps) {
+  const size = presetSize({ width, height }, resolution);
+  const k = fitScale(size.width, size.height, fps);
+  return { width: even(size.width * k), height: even(size.height * k) };
 }
 
 // Smallest H.264 level (hex, e.g. '33') that covers the size and frame rate.

@@ -2,7 +2,7 @@
 // crops/normalises frames, mixes audio with WebAudio and streams MediaRecorder
 // chunks to the main process. Driven by 'recorder:cmd' messages from main.
 import { initPage, kadr } from '../../../shared/ui.js';
-import { audioBitrate, even, extForMime, h264Level, mimeCandidates, videoBitrate } from '../shared/encoding.mjs';
+import { audioBitrate, even, extForMime, h264Level, mimeCandidates, recordingSize, videoBitrate } from '../shared/encoding.mjs';
 
 const { params: P } = await initPage();
 
@@ -93,8 +93,7 @@ function testTrack() {
 // source changes size mid-recording it is letterboxed into the first size.
 
 function frameTransform() {
-  let outW = 0;
-  let outH = 0;
+  let output = null;
   let canvas = null;
   let g = null;
   return (frame) => {
@@ -111,7 +110,8 @@ function frameTransform() {
     const y = Math.min(Math.max(vr.y, Math.floor(r.y / 2) * 2), vr.y + vr.height - 2);
     const w = even(Math.min(Math.round(r.x + r.width) - x, vr.x + vr.width - x));
     const h = even(Math.min(Math.round(r.y + r.height) - y, vr.y + vr.height - y));
-    if (!outW) [outW, outH] = [w, h];
+    output ??= recordingSize(w, h, P.resolution, P.fps);
+    const { width: outW, height: outH } = output;
 
     if (w === outW && h === outH) {
       const whole = x === vr.x && y === vr.y && w === vr.width && h === vr.height;
@@ -124,9 +124,15 @@ function frameTransform() {
     const k = Math.min(outW / w, outH / h);
     const dw = Math.round(w * k);
     const dh = Math.round(h * k);
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, outW, outH);
-    g.drawImage(frame, x - vr.x, y - vr.y, w, h, Math.round((outW - dw) / 2), Math.round((outH - dh) / 2), dw, dh);
+    // Rounding to even dimensions can leave a one-pixel gap. Letterbox only
+    // when the source has actually changed aspect ratio.
+    if (outW - dw <= 1 && outH - dh <= 1) {
+      g.drawImage(frame, x - vr.x, y - vr.y, w, h, 0, 0, outW, outH);
+    } else {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, outW, outH);
+      g.drawImage(frame, x - vr.x, y - vr.y, w, h, Math.round((outW - dw) / 2), Math.round((outH - dh) / 2), dw, dh);
+    }
     return new VideoFrame(canvas, { timestamp: frame.timestamp });
   };
 }
