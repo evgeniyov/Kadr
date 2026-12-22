@@ -58,4 +58,4 @@ Kadr's public packages use free FFmpeg builds configured without `--enable-nonfr
 
 ## Windows installers
 
-electron-builder uses the WiX Toolset to build the Windows `.msi`. The installer uses standard Windows Installer functions and includes no third-party installer plug-ins. The `.zip` contains only the app files. [electron-builder](https://github.com/electron-userland/electron-builder) · [WiX Toolset](https://github.com/wixtoolset/wix)
+electron-builder uses NSIS to build the Windows `.exe` installer. The installer includes the NSIS runtime and the plug-ins that electron-builder bundles with it. The `.zip` contains only the app files. [electron-builder](https://github.com/electron-userland/electron-builder) · [NSIS license](https://nsis.sourceforge.io/License) · [electron-builder NSIS plug-ins](https://github.com/electron-userland/electron-builder-binaries)

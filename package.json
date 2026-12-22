@@ -1,7 +1,7 @@
 {
   "name": "kadr",
   "productName": "Kadr",
-  "version": "1.0.17",
+  "version": "1.0.18",
   "description": "Kadr takes screenshots, including scrolling screenshots, annotates images, recognizes text, and records the screen on macOS and Windows.",
   "main": "src/main/index.js",
   "author": "Kadr",
@@ -167,7 +167,7 @@
     "win": {
       "icon": "build/icon.png",
       "target": [
-        "msi",
+        "nsis",
         "zip"
       ],
       "extraResources": [
@@ -207,13 +207,12 @@
     ],
     "afterPack": "./scripts/check-package.js",
     "afterAllArtifactBuild": "./scripts/ffmpeg-source-artifact.js",
-    "msi": {
+    "nsis": {
       "oneClick": true,
       "perMachine": false,
       "shortcutName": "Kadr"
     },
     "artifactName": "Kadr-${version}-${os}-${arch}.${ext}",
-    "msiProjectCreated": "./scripts/msi-file-associations.js",
     "publish": null
   }
 }

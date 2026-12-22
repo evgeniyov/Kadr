@@ -66,12 +66,16 @@ jobs:
         run: bash scripts/build-ffmpeg.sh
       - run: npm test
       - run: npx --no-install electron-builder --win --x64 --publish never
+      - name: Install, upgrade and uninstall Kadr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/check-windows-installer.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: kadr-windows-x64
           if-no-files-found: error
           path: |
-            dist/*.msi
+            dist/Kadr-*.exe
             dist/*.zip
             dist/ffmpeg-source-win32-x64.tar.gz
 
@@ -140,7 +144,7 @@ jobs:
         run: |
           node scripts/release-notes.js "$GITHUB_REF_NAME" > "$RUNNER_TEMP/kadr-release-notes.md"
           shopt -s nullglob
-          windows=(release/kadr-windows-x64/*.msi release/kadr-windows-x64/*.zip)
+          windows=(release/kadr-windows-x64/*.exe release/kadr-windows-x64/*.zip)
           arm64=(release/kadr-macos-arm64/*.dmg release/kadr-macos-arm64/*.zip)
           intel=(release/kadr-macos-x64/*.dmg release/kadr-macos-x64/*.zip)
           sources=(release/kadr-*/ffmpeg-source-*.tar.gz)

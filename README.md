@@ -34,7 +34,7 @@ Open [GitHub Releases](https://github.com/evgeniyov/Kadr/releases) and choose an
 | --- | --- |
 | macOS, Apple Silicon (M series) | `arm64.dmg` |
 | macOS, Intel | `x64.dmg` |
-| Windows x64 | Install with the `.msi`, or extract the `.zip` and run `Kadr.exe` without installing. |
+| Windows x64 | Install with `win-x64.exe`, or extract the `.zip` and run `Kadr.exe` without installing. |
 
 ### First launch
 
@@ -48,7 +48,7 @@ On Windows, if SmartScreen says "Windows protected your PC," check that the file
 
 - Apple Silicon is the main development platform. The project has tested capture on multiple displays on macOS. Long recordings with audio still need hardware testing.
 - The project provides a separate build for Intel Macs. It still needs full testing on an Intel Mac.
-- Windows x64 support is experimental. The project provides an MSI installer and a ZIP archive. Both still need testing on Windows hardware.
+- Windows x64 support is experimental. The project provides an EXE installer and a ZIP archive. GitHub Actions installs, upgrades, starts, and uninstalls each release build on Windows Server. Capture and recording still need testing on Windows hardware.
 
 ## Build from source
 

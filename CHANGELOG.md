@@ -1,5 +1,17 @@
 # Kadr changelog
 
+## 1.0.18, 22 December 2026
+
+- The Windows installer is now an EXE. It replaces the MSI, removes a Kadr version installed from the MSI, and keeps your settings and library.
+- Choose the video resolution before you record.
+- Recording a region uses less processor time. The dashed frame no longer moves, and the recording light blinks without a fade. On an Apple Silicon Mac with a 75 Hz display, the frame and controls dropped from about 36% to 3% of one core.
+- Paused recordings no longer process frames. Manual scrolling capture, PNG auto-save, library search, and the editor color picker also do less repeated work.
+- Replacing a recording keeps its separate microphone and system audio tracks. A video without a trim no longer loops near its end.
+- Fixed the editor leaving an annotation that Undo could not remove when you switched tools while drawing, Undo restoring a halfway position after text recognition, a selection staying in place after a crop, and a damaged image removing the current backdrop.
+- Fixed active window capture failing when the display capture fails, and Repeat Area after a display resolution change.
+- Fixed scrolling capture stopping without a message after an error, losing the last frame, and scrolling too far in short regions.
+- An open library search now shows newly recognized text. The "Yesterday" label is correct when daylight saving time changes.
+
 ## 1.0.17, 17 December 2026
 
 - Fixed startup races when the selection overlay, scrolling capture panel, or recording countdown receives a start message before initialization completes. Escape now cancels the overlay even if initialization is incomplete.
