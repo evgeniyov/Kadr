@@ -185,17 +185,6 @@ class Settings extends EventEmitter {
     }
   }
 
-  // set a single dotted key
-  setKey(keyPath, value) {
-    const patch = {};
-    const keys = keyPath.split('.');
-    let o = patch;
-    keys.slice(0, -1).forEach((k) => (o = o[k] = {}));
-    o[keys[keys.length - 1]] = value;
-    // arrays/objects at leaf should replace, not merge
-    return this.set(patch);
-  }
-
   reset() {
     const next = structuredClone(this.defaults);
     const keys = new Set([...Object.keys(this.data), ...Object.keys(next)]);

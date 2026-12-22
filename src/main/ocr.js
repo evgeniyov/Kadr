@@ -55,6 +55,7 @@ function jsqrScan(png) {
     const jsQR = require('jsqr');
     let img = nativeImage.createFromBuffer(png);
     let { width, height } = img.getSize();
+    const originalWidth = width;
     // Large images are slow for jsQR; QR codes survive downscaling well.
     const max = 1600;
     if (Math.max(width, height) > max) {
@@ -72,7 +73,7 @@ function jsqrScan(png) {
     }
     const res = jsQR(rgba, width, height, { inversionAttempts: 'attemptBoth' });
     if (!res?.data) return [];
-    const scale = nativeImage.createFromBuffer(png).getSize().width / width;
+    const scale = originalWidth / width;
     const xs = [res.location.topLeftCorner.x, res.location.bottomRightCorner.x, res.location.topRightCorner.x, res.location.bottomLeftCorner.x];
     const ys = [res.location.topLeftCorner.y, res.location.bottomRightCorner.y, res.location.topRightCorner.y, res.location.bottomLeftCorner.y];
     const x = Math.min(...xs) * scale;

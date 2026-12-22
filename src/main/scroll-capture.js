@@ -201,6 +201,7 @@ async function start({ direction = 'down', manual } = {}) {
       displayBounds: region.displayBounds,
       scaleFactor: region.scaleFactor,
       direction,
+      manual,
       maxHeight: ctx.settings.get('scrolling.maxHeight'),
     });
     if (active !== s) return;
@@ -218,12 +219,24 @@ async function start({ direction = 'down', manual } = {}) {
 async function runManual(s) {
   if (active !== s || s.stopRequested) return;
   s.running = true;
+  let hasFrame = false;
   while (active === s && !s.stopRequested) {
     try {
       const res = await workerCall(s, 'scroll:grab', { expected: 0 });
-      sendPanel(s, 'scroll:progress', res);
-      if (res.full) break;
-    } catch {
+      if (res?.changed) {
+        hasFrame = true;
+        sendPanel(s, 'scroll:progress', res);
+      }
+      if (res?.full) break;
+    } catch (e) {
+      if (active !== s) break;
+      console.error('[scroll] manual grab failed', e);
+      if (hasFrame) {
+        sendPanel(s, 'scroll:message', ctx.t('scroll.grabFailed'));
+      } else {
+        ctx.notify(ctx.t('notify.captureFailed'), String(e.message || e));
+        closeAll(s);
+      }
       break;
     }
     await wait(140);
@@ -237,7 +250,10 @@ async function runAuto() {
   s.running = true;
   const native = ctx.modules.native;
   const g = s.region.global;
-  const stepDip = Math.max(40, Math.round(g.height * (ctx.settings.get('scrolling.step') || 0.6)));
+  const requestedStep = Math.round(g.height * (ctx.settings.get('scrolling.step') || 0.6));
+  // The stitcher needs at least eight overlapping pixel rows, even in a short selection.
+  const maxStep = Math.min(Math.floor(g.height * 0.75), g.height - Math.ceil(8 / s.region.scaleFactor));
+  const stepDip = Math.max(1, Math.min(maxStep, Math.max(40, requestedStep)));
   const cx = Math.round(g.x + g.width / 2);
   const cy = Math.round(g.y + g.height / 2);
   let still = 0;
@@ -255,14 +271,19 @@ async function runAuto() {
         sendPanel(s, 'scroll:message', ctx.t('scroll.maxReached'));
         break;
       }
+      if (res.lost) {
+        sendPanel(s, 'scroll:message', ctx.t('scroll.overlapLost'));
+        return;
+      }
       still = res.changed ? 0 : still + 1;
       if (still >= 2) break; // reached the end of the content
     }
   } catch (e) {
     console.error('[scroll] auto failed', e);
     if (/NO_ACCESS/.test(String(e.code || e.message))) sendPanel(s, 'scroll:message', ctx.t('scroll.noAccess'));
+  } finally {
+    s.running = false;
   }
-  s.running = false;
   if (active === s && !s.stopRequested) finish();
 }
 

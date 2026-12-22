@@ -9,8 +9,6 @@ const { app, screen, desktopCapturer, nativeImage, systemPreferences } = require
 const clip = require('./clip');
 const ctx = require('./context');
 
-const IMAGE_MODES = new Set(['area', 'window', 'fullscreen', 'activeWindow', 'repeatArea', 'delayed']);
-
 let busy = false; // one capture session at a time
 let lastArea = null; // { displayId, rect } for "repeat area"
 const overlays = new Map(); // displayId -> BrowserWindow
@@ -425,7 +423,7 @@ async function captureBeforeOverlay({ purpose, windowMode = false, withWindows =
     captureAllDisplays({ cursor: ctx.settings.get('captureCursor') }),
     withWindows ? windowList({ allLayers: true }) : [],
   ]).then(([shots, windows]) => {
-    predecode(shots, 300);
+    if (purpose !== 'color') predecode(shots, 300);
     return { shots, windows };
   });
   const [overlay, captured] = await Promise.allSettled([
@@ -473,10 +471,6 @@ function playShutter() {
   } catch {
     /* sound is optional */
   }
-}
-
-function encodeForSave(img, format, quality) {
-  return require('./basics').encodeImageForSave(img, format, quality);
 }
 
 /**
@@ -586,7 +580,9 @@ async function copyAndSave(s, img, png, meta, autoCopy) {
   }
   if (!s.saveAfterCapture) return { copied, savedPath };
   try {
-    const { data, ext } = await encodeForSave(img, s.imageFormat, s.jpgQuality);
+    const { data, ext } = s.imageFormat === 'png'
+      ? { data: png, ext: 'png' }
+      : await require('./basics').encodeImageForSave(img, s.imageFormat, s.jpgQuality);
     savedPath = await require('./basics').saveBytes({
       data, ext, folder: s.saveFolder,
       name: ctx.formatFileName(s.fileNameTemplate, { app: meta.appName }),
@@ -680,12 +676,12 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
     if (mode === 'activeWindow') {
       const native = ctx.modules.native;
       const win = await native?.activeWindow?.().catch(() => null);
-      shots = await captureAllDisplays({ cursor: ctx.settings.get('captureCursor') });
       if (!win) {
         mode = 'fullscreen';
       } else {
         const live = await captureLiveWindow(win);
         if (live) return finishWindow(win, live.img, live.scale, { backdrop: ctx.settings.get('windowCapture.backdrop') });
+        shots = await captureAllDisplays({ cursor: ctx.settings.get('captureCursor') });
         const d = screen.getDisplayMatching(win.bounds);
         const shot = shots.find((s) => String(s.display.id) === String(d.id));
         const selection = shot && windowCrop(win, shot.display.bounds);
@@ -701,8 +697,14 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
       }
       shots = await captureAllDisplays({ cursor: ctx.settings.get('captureCursor') });
       const shot = shots.find((s) => String(s.display.id) === String(lastArea.displayId));
-      if (!shot) return null;
-      const img = cropShot(shot, toPixelRect(lastArea.rect, shot));
+      const edges = shot && visibleEdges(lastArea.rect, { ...shot.display.bounds, x: 0, y: 0 });
+      if (!edges) {
+        ctx.notify(ctx.t('notify.repeatAreaUnavailable'));
+        return null;
+      }
+      const { left, top, right, bottom } = edges;
+      const rect = { x: left, y: top, width: right - left, height: bottom - top };
+      const img = cropShot(shot, toPixelRect(rect, shot));
       return finish(img, { source: 'area', scale: shot.pixelWidth / shot.display.bounds.width });
     }
 
@@ -905,4 +907,4 @@ function register() {
   setTimeout(() => ensureOverlays(), 500);
 }
 
-module.exports = { register, start, selectRegion, deliver, captureAllDisplays, runOverlay, IMAGE_MODES, _dev: { hideOverlays }, get lastArea() { return lastArea; } };
+module.exports = { register, start, selectRegion, deliver, captureAllDisplays, runOverlay, _dev: { hideOverlays }, get lastArea() { return lastArea; } };

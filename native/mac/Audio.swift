@@ -96,8 +96,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         }
     }
 
-    var isPaused: Bool { queue.sync { pauses.last.map { $0.end == nil } ?? false } }
-
     private func inPause(_ t: CMTime) -> Bool {
         pauses.contains { t >= $0.start && ($0.end == nil || t < $0.end!) }
     }

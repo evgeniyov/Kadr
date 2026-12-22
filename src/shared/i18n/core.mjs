@@ -62,6 +62,8 @@ export default {
     'scroll.hintManual': 'Прокручивайте содержимое вручную, затем нажмите «Готово»',
     'scroll.progress': 'Захвачено {h} px',
     'scroll.maxReached': 'Достигнута максимальная высота',
+    'scroll.grabFailed': 'Не удалось получить следующий кадр. Нажмите «Готово», чтобы сохранить уже захваченное.',
+    'scroll.overlapLost': 'Кадры перестали перекрываться. Нажмите «Готово», чтобы сохранить уже захваченное.',
     'scroll.noAccess': 'Для автопрокрутки нужен доступ «Универсальный доступ». Включена ручная прокрутка.',
 
     // Notifications
@@ -90,6 +92,7 @@ export default {
     'notify.noImageInClipboard': 'В буфере обмена нет изображения',
     'notify.captureFailed': 'Не удалось сделать снимок',
     'notify.noRepeatArea': 'Сначала сделайте снимок области',
+    'notify.repeatAreaUnavailable': 'Прежняя область за пределами дисплея. Выберите область заново.',
     'notify.permissionScreen': 'Нужен доступ к записи экрана',
     'notify.permissionScreenBody': 'Откройте Системные настройки → Конфиденциальность → Запись экрана и разрешите Kadr, затем перезапустите приложение.',
     'notify.hotkeyFailed': 'Не удалось назначить сочетание {key}',
@@ -317,6 +320,8 @@ export default {
     'scroll.hintManual': 'Scroll the content manually, then press “Done”',
     'scroll.progress': 'Captured {h} px',
     'scroll.maxReached': 'Max height reached',
+    'scroll.grabFailed': 'Could not capture the next frame. Press “Done” to keep what was captured.',
+    'scroll.overlapLost': 'Frames stopped overlapping. Press “Done” to keep what was captured.',
     'scroll.noAccess': 'Auto-scrolling needs Accessibility permission. Switched to manual scrolling.',
 
     'notify.copied': 'Copied to the clipboard',
@@ -344,6 +349,7 @@ export default {
     'notify.noImageInClipboard': 'There is no image in the clipboard',
     'notify.captureFailed': 'Capture failed',
     'notify.noRepeatArea': 'Capture an area first',
+    'notify.repeatAreaUnavailable': 'The previous area is outside the display. Select a new area.',
     'notify.permissionScreen': 'Screen Recording permission required',
     'notify.permissionScreenBody': 'Open System Settings → Privacy & Security → Screen Recording, allow Kadr and restart the app.',
     'notify.hotkeyFailed': 'Could not register shortcut {key}',

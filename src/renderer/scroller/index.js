@@ -79,11 +79,13 @@ function setupWorker() {
   let stitcher = null;
   let flip = false;
   let scale = 1;
+  let trackFrames = false;
+  let waitingForFrame = false;
 
   const reply = (id, result, error) => kadr.send('scroll:reply', { id, result, error });
 
   async function init(msg) {
-    const { sourceId, region, displayBounds, scaleFactor, direction, maxHeight } = msg;
+    const { sourceId, region, displayBounds, scaleFactor, direction, manual, maxHeight } = msg;
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
@@ -97,6 +99,7 @@ function setupWorker() {
       },
     });
     video = document.createElement('video');
+    trackFrames = manual && !!video.requestVideoFrameCallback;
     video.muted = true;
     video.srcObject = stream;
     await video.play();
@@ -117,15 +120,30 @@ function setupWorker() {
   }
 
   function nextFrame() {
-    return new Promise((r) => {
-      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => r());
-      else setTimeout(r, 50);
-      setTimeout(r, 250); // don't wait forever if the screen is static
+    return new Promise((resolve) => {
+      if (!video.requestVideoFrameCallback) {
+        setTimeout(resolve, 50);
+        return;
+      }
+      const callback = video.requestVideoFrameCallback(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      const timeout = setTimeout(() => {
+        video.cancelVideoFrameCallback(callback);
+        resolve();
+      }, 250);
     });
   }
 
   async function grab({ expected }) {
-    await nextFrame();
+    if (waitingForFrame) return null;
+    if (!trackFrames || !stitcher.prev) await nextFrame();
+    if (trackFrames) {
+      // Arm before reading: a frame presented while this one is being stitched must count too.
+      waitingForFrame = true;
+      video.requestVideoFrameCallback(() => { waitingForFrame = false; });
+    }
     cctx.save();
     if (flip) {
       cctx.translate(0, crop.h);
@@ -139,6 +157,8 @@ function setupWorker() {
   }
 
   async function finish() {
+    // A frame may have arrived since the last manual poll.
+    if (trackFrames && stitcher.prev && !stitcher.full) await grab({}).catch((e) => console.warn('last frame skipped', e));
     const out = stitcher.compose(flip);
     stream?.getTracks().forEach((tr) => tr.stop());
     if (!out) return { data: null, scale };

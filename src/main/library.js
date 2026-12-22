@@ -11,6 +11,7 @@ const ctx = require('./context');
 const { toBuffer, startDrag } = require('./basics');
 
 const dir = ctx.paths.library;
+const searchDateFormats = ['ru-RU', 'en-US'].map((locale) => new Intl.DateTimeFormat(locale));
 const indexFile = path.join(dir, 'index.json');
 let items = [];
 let saveTimer = null;
@@ -275,6 +276,7 @@ function queueOcr(id) {
 async function runOcrQueue() {
   if (ocrRunning) return;
   ocrRunning = true;
+  let changed = false;
   while (ocrQueue.size) {
     const [id, version] = ocrQueue.entries().next().value;
     ocrQueue.delete(id);
@@ -284,7 +286,10 @@ async function runOcrQueue() {
       const png = await fs.promises.readFile(path.join(dir, it.file));
       const res = await ctx.modules.native.ocr(png, { languages: ['ru-RU', 'en-US'], fast: true });
       if (!items.includes(it) || it.updating || (it.version || 0) !== version) continue;
-      it.text = (res.lines || []).map((l) => l.text).join('\n').slice(0, 20000);
+      const text = (res.lines || []).map((l) => l.text).join('\n').slice(0, 20000);
+      if (text === (it.text || '')) continue;
+      it.text = text;
+      changed = true;
       mutationVersion++; // Include resolved text if a quit snapshot is already being written.
       save();
     } catch (e) {
@@ -292,17 +297,15 @@ async function runOcrQueue() {
     }
   }
   ocrRunning = false;
+  if (changed) broadcast();
 }
 
-function matches(it, q) {
-  if (!q) return true;
+function matches(it, words) {
+  if (!words.length) return true;
   const d = new Date(it.created);
-  const hay = [it.text, it.appName, it.windowTitle, it.source, d.toLocaleDateString('ru-RU'), d.toLocaleDateString('en-US'), `${it.width}x${it.height}`].join('\n').toLowerCase();
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((w) => hay.includes(w));
+  const dates = Number.isNaN(d.getTime()) ? ['Invalid Date'] : searchDateFormats.map((format) => format.format(d));
+  const hay = [it.text, it.appName, it.windowTitle, it.source, ...dates, `${it.width}x${it.height}`].join('\n').toLowerCase();
+  return words.every((word) => hay.includes(word));
 }
 
 function byId(id) {
@@ -342,7 +345,10 @@ function register() {
   load();
   save();
 
-  ctx.handle('library:list', (e, { query = '' } = {}) => items.filter((it) => matches(it, query)).map(publicItem));
+  ctx.handle('library:list', (e, { query = '' } = {}) => {
+    const words = query ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    return items.filter((it) => matches(it, words)).map(publicItem);
+  });
   // Replacement reserves the next version before writing pixels. Open after it finishes.
   ctx.handle('library:open', (e, id) => mutateItem(id, () => {
     const it = byId(id);
