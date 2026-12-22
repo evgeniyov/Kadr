@@ -1,11 +1,11 @@
 // CPU pixel helpers: reading a canvas, smart-ruler edge scanning, uniform border detection.
 
-export function readPixels(canvas) {
+export function readPixels(canvas, x = 0, y = 0, w = canvas.width, h = canvas.height) {
   const c = document.createElement('canvas');
-  c.width = canvas.width;
-  c.height = canvas.height;
+  c.width = w;
+  c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(canvas, 0, 0);
+  g.drawImage(canvas, x, y, w, h, 0, 0, w, h);
   return g.getImageData(0, 0, c.width, c.height);
 }
 
@@ -16,6 +16,12 @@ export function pixelAt(img, x, y) {
   const i = (y * img.width + x) * 4;
   const d = img.data;
   return { r: d[i], g: d[i + 1], b: d[i + 2], a: d[i + 3] };
+}
+
+// One pixel straight from a canvas; null outside it.
+export function readPixel(canvas, x, y) {
+  if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return null;
+  return pixelAt(readPixels(canvas, x, y, 1, 1), 0, 0);
 }
 
 // Smart ruler: from (x,y) walk left/right (axis 'h') or up/down ('v') while the colour stays

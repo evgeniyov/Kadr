@@ -81,12 +81,18 @@ export function buildStatusBar(app) {
     toast(t('editor.toast.colorCopied', { color: text }));
   });
 
-  app.on('zoom', syncZoom);
-  app.on('cursor', syncCursor);
-  app.on('tool', syncHint);
-  app.on('props', syncHint);
-  app.on('frame', syncDims);
   syncDims();
   syncZoom();
   syncHint();
+  syncCursor();
+  const unsubscribe = [
+    app.on('zoom', syncZoom),
+    app.on('cursor', syncCursor),
+    app.on('tool', syncHint),
+    app.on('props', syncHint),
+    app.on('frame', syncDims),
+  ];
+  return () => {
+    for (const off of unsubscribe) off();
+  };
 }

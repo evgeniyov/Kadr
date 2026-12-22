@@ -248,14 +248,16 @@ const actions = {
 
 // ---- UI -------------------------------------------------------------------------
 installTooltips();
-buildToolbar(app, actions, output);
+let disposeToolbar = buildToolbar(app, actions, output);
 propsBar = new PropsBar(app, { colorInput: $('#color-input') });
-buildStatusBar(app);
+let disposeStatusBar = buildStatusBar(app);
 backdropPanel = new BackdropPanel(app);
 rebuildChrome = () => {
-  buildToolbar(app, actions, output);
+  disposeToolbar();
+  disposeStatusBar();
+  disposeToolbar = buildToolbar(app, actions, output);
   propsBar.render();
-  buildStatusBar(app);
+  disposeStatusBar = buildStatusBar(app);
   backdropPanel.render();
 };
 attachInput(app, actions);

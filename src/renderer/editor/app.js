@@ -2,12 +2,13 @@
 // UI modules listen to events: 'tool', 'selection', 'props', 'history', 'backdrop', 'zoom', 'cursor'.
 import { kadr, t, toast, setSettings, canvasToBytes } from '../../shared/ui.js';
 import { Doc, History, makeCanvas } from './doc.js';
+import { ObjectTool } from './tools/object-tool.js';
 import { Renderer } from './render.js';
 import { View } from './view.js';
 import { typeOf, createObject, newObjectId } from './objects/index.js';
 import { parseConcealType } from './objects/effects.js';
 import { SIZES, OBJECT_TOOLS, EXTRA_DEFAULTS } from './consts.js';
-import { readPixels, pixelAt } from './pixels.js';
+import { readPixels, readPixel } from './pixels.js';
 import { rectKey, intersect, dist } from './geom.js';
 import { normalizeHex } from './color.js';
 
@@ -70,6 +71,7 @@ export class App extends EventTarget {
     this.view.onChange = () => {
       this.invalidate(false);
       this.emit('zoom');
+      this.sampleCompositeLater();
     };
     this.composite = makeCanvas(1, 1);
     this.layout = null;
@@ -112,10 +114,10 @@ export class App extends EventTarget {
     this.hoverId = null;
     this.freezeIndex = null;
     this.cursor = null; // { sx, sy, x, y } of the pointer over the canvas
-    this.exportCache = null;
     this._dirty = false;
     this.ocrInFlight = new Map();
-    this.compositePixels = null;
+    this.compositeSample = null;
+    this.sampleTimer = 0;
     this.basePixels = null;
     this.raf = 0;
     this.needsComposite = true;
@@ -135,20 +137,12 @@ export class App extends EventTarget {
       const { enabled, type, gradient, gradientFrom, gradientTo, gradientAngle, solid, imagePath, padding, innerRadius, outerRadius, shadow, ratio, autocrop } = this.backdrop;
       setSettings({ editor: { backdrop: { enabled, type, gradient, gradientFrom, gradientTo, gradientAngle, solid, imagePath, padding, innerRadius, outerRadius, shadow, ratio, autocrop } } }).catch(() => {});
     }, 300);
-    this.readCompositeLater = debounce(() => {
-      if (!this.compositePixels) {
-        this.compositePixels = readPixels(this.composite);
-        this.emit('cursor');
-      }
-    }, 140);
-
     this.doc.addEventListener('change', (e) => {
       if (e.detail.base || e.detail.restore) this.renderer.unfreeze();
       if (e.detail.base) this.basePixels = null;
       if (e.detail.base || e.detail.restore) {
         for (const o of this.doc.objects) this.ensureConcealOcr(o);
       }
-      this.exportCache = null;
       if (this.selectedId && !this.doc.get(this.selectedId)) this.select(null);
       if (e.detail.restore) this.emit('selection');
       this.invalidate();
@@ -169,7 +163,9 @@ export class App extends EventTarget {
     this.dispatchEvent(new CustomEvent(name, { detail }));
   }
   on(name, fn) {
-    this.addEventListener(name, (e) => fn(e.detail));
+    const listener = (e) => fn(e.detail);
+    this.addEventListener(name, listener);
+    return () => this.removeEventListener(name, listener);
   }
 
   // ---- rendering -------------------------------------------------------------
@@ -192,8 +188,8 @@ export class App extends EventTarget {
         backdrop: this.layout.backdrop ? this.backdrop : null,
         freezeIndex: this.freezeIndex,
       });
-      this.compositePixels = null;
-      if (this.cursor) this.readCompositeLater();
+      this.compositeSample = null;
+      this.sampleCompositeLater();
     }
     this.view.setContent(this.layout.width, this.layout.height, this.doc.scale);
     this.view.draw(this.composite, (g) => this.drawOverlay(g));
@@ -224,6 +220,7 @@ export class App extends EventTarget {
     if (!this.tools[id]) return;
     if (id === this.toolId && !force) return;
     this.textEditor?.commit();
+    if (this.tool instanceof ObjectTool && this.tool.busy) this.tool.cancel();
     this.tool?.deactivate?.();
     if (this.toolId && this.toolId !== id && !this.tools[this.toolId]?.transient) this.prevToolId = this.toolId;
     this.toolId = id;
@@ -324,7 +321,6 @@ export class App extends EventTarget {
   commit(key = null) {
     this.history.commit(key);
     this.dirty = true;
-    this.exportCache = null;
   }
 
   undo() {
@@ -489,7 +485,6 @@ export class App extends EventTarget {
     Object.assign(this.backdrop, patch);
     this.backdropVersion++;
     this.dirty = true;
-    this.exportCache = null;
     this.renderer.unfreeze();
     if (persist) this.persistBackdrop();
     this.emit('backdrop');
@@ -497,28 +492,39 @@ export class App extends EventTarget {
   }
 
   async loadBackdropImage(url) {
-    if (!url) return;
+    if (!url) return false;
     try {
-      this.renderer.bgImage = await loadBitmap(url);
+      const image = await loadBitmap(url);
+      this.renderer.bgImage = image;
       this.backdropImageUrl = url;
-      this.exportCache = null;
       this.emit('backdrop');
       this.invalidate();
+      return true;
     } catch (e) {
       console.warn('backdrop image failed', e);
-      this.renderer.bgImage = null;
+      return false;
     }
   }
 
   // ---- pixels ---------------------------------------------------------------
-  // Colour of the rendered composite under a screen point (null while pixels are refreshing).
+  sampleCompositeLater() {
+    if (!this.cursor || this.sampleTimer) return;
+    this.sampleTimer = setTimeout(() => {
+      this.sampleTimer = 0;
+      if (!this.cursor) return;
+      const [x, y] = this.view.screenToOut(this.cursor.sx, this.cursor.sy).map(Math.floor);
+      const prev = this.compositeSample;
+      if (prev?.x === x && prev.y === y) return;
+      this.compositeSample = { x, y, color: readPixel(this.composite, x, y) };
+      this.emit('cursor');
+    }, 140);
+  }
+
+  // Colour of the composite under a screen point (null until that pixel has been sampled).
   colorAtScreen(sx, sy) {
-    if (!this.compositePixels) {
-      this.readCompositeLater();
-      return null;
-    }
-    const [ox, oy] = this.view.screenToOut(sx, sy);
-    return pixelAt(this.compositePixels, ox, oy);
+    const sample = this.compositeSample;
+    const [x, y] = this.view.screenToOut(sx, sy).map(Math.floor);
+    return sample?.x === x && sample.y === y ? sample.color : null;
   }
 
   getBasePixels() {
@@ -567,7 +573,7 @@ export class App extends EventTarget {
       cur.boxes = (res.lines || []).filter((l) => l.box).map((l) => ({ x: off.x + l.box.x, y: off.y + l.box.y, w: l.box.width, h: l.box.height }));
       cur.ocrKey = key;
       this.doc.changed();
-      this.history.amend();
+      this.history.amend(cur);
       this.dirty = true;
       if (!cur.boxes.length) toast(t('editor.toast.noTextInArea'));
     } catch (e) {

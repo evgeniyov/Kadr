@@ -48,6 +48,12 @@ export function drawOverlay(app, g) {
   }
 
   const o = app.selected;
+  const showOcr = o && o.id !== editing && o.type === 'conceal' && o.textOnly
+    && o.ocrKey !== rectKey(o) && app.ocrInFlight?.has(o.id);
+  if (!showOcr && app.ocrBadgeTimer) {
+    clearTimeout(app.ocrBadgeTimer);
+    app.ocrBadgeTimer = 0;
+  }
   if (o && o.id !== editing) {
     const T = typeOf(o);
     if (!SEGMENT_TYPES.has(o.type)) {
@@ -59,14 +65,15 @@ export function drawOverlay(app, g) {
       g.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w), Math.round(r.h));
       g.setLineDash([]);
     }
-    if (o.type === 'conceal' && o.textOnly && o.ocrKey !== rectKey(o) && app.ocrInFlight?.has(o.id)) {
+    if (showOcr) {
       const [x, y] = app.toScreen(o.x + o.w / 2, o.y + o.h / 2);
       g.fillStyle = 'rgba(20,20,22,0.8)';
       g.beginPath();
       g.roundRect(x - 14, y - 9, 28, 18, 9);
       g.fill();
       g.fillStyle = '#fff';
-      const phase = Math.floor(performance.now() / 250) % 3;
+      const now = performance.now();
+      const phase = Math.floor(now / 250) % 3;
       for (let i = 0; i < 3; i++) {
         g.globalAlpha = i === phase ? 1 : 0.4;
         g.beginPath();
@@ -74,7 +81,12 @@ export function drawOverlay(app, g) {
         g.fill();
       }
       g.globalAlpha = 1;
-      requestAnimationFrame(() => app.invalidate(false));
+      if (!app.ocrBadgeTimer) {
+        app.ocrBadgeTimer = setTimeout(() => {
+          app.ocrBadgeTimer = 0;
+          app.invalidate(false);
+        }, Math.ceil(250 - now % 250));
+      }
     }
     if (!busy || app.tool?.drag?.kind === 'handle') {
       for (const h of T.handles?.(o, env) || []) {

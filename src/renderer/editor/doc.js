@@ -266,9 +266,18 @@ export class History {
     this.onChange();
   }
 
-  // Update the current step in place (e.g. OCR results that arrive asynchronously).
-  amend() {
-    this.current = this.doc.snapshot();
+  amend(conceal) {
+    if (!conceal) {
+      this.current = this.doc.snapshot();
+      return;
+    }
+    if (this.current.baseVersion !== this.doc.baseVersion) return;
+    // OCR can finish while a different object has an uncommitted drag.
+    const saved = this.current.objects.find((o) => o.id === conceal.id);
+    if (saved?.type === 'conceal' && saved.textOnly && rectKey(saved) === conceal.ocrKey) {
+      saved.boxes = structuredClone(conceal.boxes);
+      saved.ocrKey = conceal.ocrKey;
+    }
   }
 
   get canUndo() {

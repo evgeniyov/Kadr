@@ -4,7 +4,7 @@ import { ObjectTool } from './object-tool.js';
 import { rectHandles, resizeRect } from '../objects/common.js';
 import { formatLength } from '../objects/misc.js';
 import { formatColor, toHex } from '../color.js';
-import { readPixels, pixelAt, scanEdges } from '../pixels.js';
+import { readPixels, pixelAt, scanEdges, readPixel } from '../pixels.js';
 import { rectFromDrag, dist, pointInRect } from '../geom.js';
 
 const HANDLE_CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
@@ -143,6 +143,7 @@ export class CropTool {
     const r = roundRect(this.rect);
     const unchanged = r.x === 0 && r.y === 0 && r.w === app.doc.width && r.h === app.doc.height;
     if (!unchanged) {
+      app.pixelSelection?.deselect();
       app.doc.crop(r);
       app.commit();
     }
@@ -229,23 +230,17 @@ export class PickerTool {
   constructor(app) {
     this.app = app;
     this.id = 'picker';
-    this.pos = null;
   }
   cursorFor() {
     return 'crosshair';
   }
-  onHover(p) {
-    this.pos = p;
+  onHover() {
     this.app.invalidate(false);
-  }
-  deactivate() {
-    this.pos = null;
   }
   pixel(p) {
     const app = this.app;
-    if (!app.compositePixels) app.compositePixels = readPixels(app.composite);
-    const [ox, oy] = app.view.screenToOut(p.sx, p.sy);
-    return pixelAt(app.compositePixels, ox, oy);
+    const [x, y] = app.view.screenToOut(p.sx, p.sy).map(Math.floor);
+    return readPixel(app.composite, x, y);
   }
   async onDown(p) {
     const c = this.pixel(p);
@@ -263,12 +258,19 @@ export class PickerTool {
   onUp() {}
   drawOverlay(g) {
     const app = this.app;
-    const p = app.cursor && this.pos;
-    if (!p || !app.compositePixels) return;
+    const p = app.cursor;
+    if (!p) return;
     const N = 11;
+    const half = (N - 1) / 2;
     const cell = 9;
     const size = N * cell;
-    const [ox, oy] = app.view.screenToOut(p.sx, p.sy);
+    const [ox, oy] = app.view.screenToOut(p.sx, p.sy).map(Math.floor);
+    const patch = readPixels(app.composite, ox - half, oy - half, N, N);
+    const colorAt = (i, j) => {
+      const x = ox + i - half;
+      const y = oy + j - half;
+      return x >= 0 && y >= 0 && x < app.composite.width && y < app.composite.height ? pixelAt(patch, i, j) : null;
+    };
     let bx = p.sx + 22;
     let by = p.sy + 22;
     if (bx + size > app.view.w - 8) bx = p.sx - 22 - size;
@@ -285,10 +287,9 @@ export class PickerTool {
     g.beginPath();
     g.roundRect(bx, by, size, size, 7);
     g.clip();
-    const half = (N - 1) / 2;
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
-        const c = pixelAt(app.compositePixels, ox + i - half, oy + j - half);
+        const c = colorAt(i, j);
         g.fillStyle = c ? `rgba(${c.r},${c.g},${c.b},${c.a / 255})` : '#808080';
         g.fillRect(bx + i * cell, by + j * cell, cell, cell);
       }
@@ -297,7 +298,7 @@ export class PickerTool {
     g.strokeStyle = '#fff';
     g.lineWidth = 1.5;
     g.strokeRect(bx + half * cell, by + half * cell, cell, cell);
-    const c = pixelAt(app.compositePixels, ox, oy);
+    const c = colorAt(half, half);
     if (c) pill(g, formatColor(c, getSettings()?.colorFormat || 'hex'), bx + size / 2, by + size + 15);
   }
 }

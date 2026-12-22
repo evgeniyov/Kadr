@@ -166,8 +166,7 @@ export class BackdropPanel {
       const file = await kadr.invoke('app:choose-file', { filters: [{ name: t('editor.backdrop.images'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }] });
       if (!file) return;
       const res = await kadr.invoke('editor:import-image', { path: file });
-      await app.loadBackdropImage(res.url);
-      if (!app.renderer.bgImage) throw new Error('image failed to load');
+      if (!await app.loadBackdropImage(res.url)) throw new Error('image failed to load');
       app.setBackdrop({ type: 'image', imagePath: res.path });
     } catch (e) {
       console.warn('backdrop image', e);

@@ -184,7 +184,6 @@ export class Output {
           : await kadr.invoke('image:save', { data, ext: fmt, saveAs, silent: true, name: saveAs ? name : undefined, folder: saveAs ? folder : undefined });
       if (!file) return null;
       toast(t('editor.toast.saved', { name: String(file).split(/[\\/]/).pop() }));
-      this.lastSaved = file;
       await this.updateLibrary(libraryPng || data);
       if (this.#key('png') === revision) this.app.dirty = false;
       return file;

@@ -38,7 +38,6 @@ export function buildToolbar(app, actions, output) {
   const syncTools = () => {
     for (const [id, b] of buttons) b.setAttribute('aria-pressed', String(app.toolId === id));
   };
-  app.on('tool', syncTools);
   syncTools();
 
   // ---- right side: drag-out, copy, save, pin, more ----
@@ -68,9 +67,9 @@ export function buildToolbar(app, actions, output) {
     g.imageSmoothingQuality = 'high';
     g.drawImage(src, (thumb.width - w) / 2, (thumb.height - h) / 2, w, h);
   };
-  app.on('frame', () => {
+  const scheduleThumb = () => {
     if (!thumbTimer) thumbTimer = setTimeout(drawThumb, 400);
-  });
+  };
 
   const copy = el(
     'button.btn.primary.copy-btn',
@@ -109,8 +108,17 @@ export function buildToolbar(app, actions, output) {
     redo.disabled = !app.history.canRedo;
   };
   const syncBackdrop = () => backdropBtn.setAttribute('aria-pressed', String(!!app.backdrop.enabled));
-  app.on('history', syncHistory);
-  app.on('backdrop', syncBackdrop);
   syncHistory();
   syncBackdrop();
+  drawThumb();
+  const unsubscribe = [
+    app.on('tool', syncTools),
+    app.on('frame', scheduleThumb),
+    app.on('history', syncHistory),
+    app.on('backdrop', syncBackdrop),
+  ];
+  return () => {
+    for (const off of unsubscribe) off();
+    clearTimeout(thumbTimer);
+  };
 }

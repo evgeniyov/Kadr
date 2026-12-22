@@ -15,6 +15,7 @@ export function attachInput(app, actions) {
   let pan = null;
   let spaceHeld = false;
   let downOnCanvas = false;
+  app.on('tool', () => { downOnCanvas = false; });
 
   const capture = (e) => {
     try {
@@ -73,6 +74,7 @@ export function attachInput(app, actions) {
     if (!app.layout) return;
     if (pan) {
       app.view.panBy(e.clientX - pan.x, e.clientY - pan.y);
+      app.cursor = pointer(e);
       pan = { x: e.clientX, y: e.clientY };
       return;
     }
@@ -82,6 +84,7 @@ export function attachInput(app, actions) {
     else app.tool?.onHover?.(p, e);
     updateCursor(p);
     app.emit('cursor');
+    app.sampleCompositeLater();
   });
 
   const up = (e) => {
@@ -102,7 +105,7 @@ export function attachInput(app, actions) {
   vp.addEventListener('pointerleave', () => {
     if (downOnCanvas || pan) return;
     app.cursor = null;
-    if (app.hoverId) {
+    if (app.hoverId || app.toolId === 'picker') {
       app.hoverId = null;
       app.invalidate(false);
     }
