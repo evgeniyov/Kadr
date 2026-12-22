@@ -211,7 +211,8 @@ The core tray and hotkey modules call these functions and listen to `events`.
 - Record in a hidden worker window with `backgroundThrottling: false`. Get the stream with
   `getUserMedia({ video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId } } })`.
   To crop a region, read frames with `MediaStreamTrackProcessor`, create
-  `new VideoFrame(frame, { visibleRect })`, and pass each frame to `MediaStreamTrackGenerator`.
+  `new VideoFrame(frame, { visibleRect })`, and pass frames to `MediaStreamTrackGenerator`.
+  While paused, drain and close input frames and stop polling the microphone level.
   Use even widths and heights. Mix audio with WebAudio. Use `MediaRecorder` with
   `video/mp4;codecs=avc1.640028,mp4a.40.2` when available and WebM otherwise. Stream chunks to the
   main process and append them to a temporary file so the app never holds the whole video in memory.
@@ -301,8 +302,9 @@ shutdown()
   settings. If deletion queues during replacement, remove the image and thumbnail after the
   replacement finishes. Background text recognition keeps one pending timer and the
   latest queued revision per item.
-- Before copying an audio stream during export, check the selected track's codec. Imported
-  files can contain tracks with different codecs.
+- Before stream-copying an export, check the codec of every selected audio track. When both
+  labelled Kadr audio sources are kept in a video export, preserve the default mix and both
+  labelled source tracks.
 - Require explicit preparation of translation languages. After preparation succeeds, retry the
   native in-image translation request once. Skip the interface check that prevents overlapping requests and reuse the text recognition result. Check the generation of settings responses and refresh model availability on focus.
 

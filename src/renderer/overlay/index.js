@@ -294,7 +294,7 @@ function colorAt(p) {
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
-export function formatColor({ r, g: gg, b }, fmt) {
+function formatColor({ r, g: gg, b }, fmt) {
   const hex = `#${hex2(r)}${hex2(gg)}${hex2(b)}`;
   const f = (v) => +(v / 255).toFixed(3);
   switch (fmt) {

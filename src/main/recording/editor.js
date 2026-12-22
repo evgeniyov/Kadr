@@ -250,4 +250,4 @@ function register() {
   fs.promises.rm(videosDir(), { recursive: true, force: true }).catch(() => {});
 }
 
-module.exports = { register, openVideoEditor, videoUrl };
+module.exports = { register, openVideoEditor };

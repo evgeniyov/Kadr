@@ -19,7 +19,8 @@ const ICON = {
 function dayLabel(ts) {
   const d = new Date(ts);
   const today = new Date();
-  const y = new Date(Date.now() - 86400000);
+  const y = new Date(today);
+  y.setDate(y.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return t('library.today');
   if (d.toDateString() === y.toDateString()) return t('library.yesterday');
   return d.toLocaleDateString(getLang() === 'ru' ? 'ru-RU' : 'en-US', { day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });

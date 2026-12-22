@@ -88,7 +88,7 @@ function testTrack() {
 }
 
 // ---- Frame pipeline ----------------------------------------------------------
-// Every frame goes processor → transform → generator. The transform crops to the
+// Frames go processor → transform → generator until paused. The transform crops to the
 // region (even, aligned physical pixels) and keeps the output size constant: if the
 // source changes size mid-recording it is letterboxed into the first size.
 
@@ -157,6 +157,7 @@ function framePipeline(source) {
         }
         let out = null;
         try {
+          if (recorder?.state === 'paused') continue;
           out = transform(frame);
         } finally {
           frame.close(); // the output frame holds its own reference
@@ -457,11 +458,13 @@ kadr.on('recorder:cmd', ({ cmd, muted }) => {
     if (cmd === 'start') start();
     else if (cmd === 'pause' && recorder?.state === 'recording') {
       recorder.pause();
+      clearInterval(levelTimer);
       stemRecorders.forEach((r) => r.state === 'recording' && r.pause());
       report('paused');
     } else if (cmd === 'resume' && recorder?.state === 'paused') {
       recorder.resume();
       stemRecorders.forEach((r) => r.state === 'paused' && r.resume());
+      if (micMeter) levelTimer = setInterval(() => report('level', { level: micMeter() }), 125);
       report('resumed');
     } else if (cmd === 'mute') mixer?.setGain('mic', muted ? 0 : (P.mic.volume ?? 1));
     else if (cmd === 'stop') stop();

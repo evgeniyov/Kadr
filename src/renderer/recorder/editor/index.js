@@ -60,7 +60,7 @@ function sourceTracks() {
 function audioChoice() {
   const src = sourceTracks();
   if (!src) return { mute: kind() === 'video' && S.mute, audioTrack: 0 };
-  if (S.keepMic && S.keepSystem) return { mute: false, audioTrack: 0 }; // the mix
+  if (S.keepMic && S.keepSystem) return { mute: false, audioTrack: 0 };
   if (S.keepMic) return { mute: false, audioTrack: src.mic };
   if (S.keepSystem) return { mute: false, audioTrack: src.system };
   return { mute: true, audioTrack: 0 };
@@ -134,7 +134,7 @@ function togglePlay() {
 // Loop inside the selected clip while playing. rAF gives smooth UI; timeupdate/ended
 // keep the loop working when the window isn't rendering (occluded, other space).
 function wrapToClip() {
-  if (!video.paused && video.currentTime >= S.trim.end - 0.03) video.currentTime = S.trim.start;
+  if (trimmed() && !video.paused && video.currentTime >= S.trim.end - 0.03) video.currentTime = S.trim.start;
 }
 function tick() {
   wrapToClip();

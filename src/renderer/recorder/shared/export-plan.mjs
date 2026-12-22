@@ -50,7 +50,7 @@ export function presetSize(base, preset, custom) {
   return { width: evenDown(base.width), height: evenDown(base.height) };
 }
 
-export function outputSize(src, spec) {
+function outputSize(src, spec) {
   return spec.size || presetSize(baseSize(src, spec), 'original');
 }
 
@@ -72,9 +72,16 @@ function needsVideoFilters(src, spec) {
   return !!spec.crop || size.width !== natural.width || size.height !== natural.height || (spec.speed || 1) !== 1 || !!spec.fps;
 }
 
-export function selectedAudioCodec(src, spec) {
+function selectedAudioTracks(src, spec) {
   const index = Number.isInteger(spec.audioTrack) && spec.audioTrack >= 0 ? spec.audioTrack : 0;
-  return src.audioTracks?.[index]?.codec || (index === 0 || !src.audioTracks ? src.audio : null);
+  const tracks = src.audioTracks;
+  // Track zero selects the mix. Video containers can also keep its two sources.
+  if (index === 0 && FORMATS[spec.format].kind === 'video' && tracks?.[0]?.role === 'mix') {
+    const mic = tracks.findIndex((a) => a.role === 'mic');
+    const system = tracks.findIndex((a) => a.role === 'system');
+    if (mic >= 0 && system >= 0) return [0, mic, system];
+  }
+  return [index];
 }
 
 // Stream copy (fast, keyframe-accurate cuts) is possible when nothing but trimming
@@ -83,11 +90,11 @@ export function canStreamCopy(src, spec) {
   const f = FORMATS[spec.format];
   if (!f || f.kind === 'gif') return false;
   if ((spec.speed || 1) !== 1) return false;
-  const audio = selectedAudioCodec(src, spec);
-  if (f.kind === 'audio') return !!audio && f.copyA.includes(audio);
+  const audio = selectedAudioTracks(src, spec).map((i) => src.audioTracks?.[i]?.codec || (i === 0 || !src.audioTracks ? src.audio : null));
+  if (f.kind === 'audio') return f.copyA.includes(audio[0]);
   if (needsVideoFilters(src, spec)) return false;
   if (!f.copyV.includes(src.video)) return false;
-  return !audio || spec.mute || f.copyA.includes(audio);
+  return spec.mute || audio.every((codec) => !codec || f.copyA.includes(codec));
 }
 
 export function willStreamCopy(src, spec) {
@@ -141,16 +148,21 @@ export function buildExportArgs(src, spec, input, output, { palette } = {}) {
     };
   }
 
-  // Kadr recordings can carry the mix + microphone + system audio as separate tracks.
-  const track = Number.isInteger(spec.audioTrack) && spec.audioTrack > 0 ? spec.audioTrack : 0;
+  const tracks = selectedAudioTracks(src, spec);
 
   if (f.kind === 'audio') {
     if (!src.audio) throw new Error('the video has no audio track');
     const enc = copy ? ['-c:a', 'copy'] : f.a === 'mp3' ? ['-c:a', 'libmp3lame', '-q:a', String(MP3_Q[q])] : ['-c:a', 'aac', '-b:a', AUDIO_BR[q]];
-    return { copy, durationSec, passes: [[...inArgs, '-vn', '-map', `0:a:${track}`, ...(copy ? [] : atempo), ...enc, output]] };
+    return { copy, durationSec, passes: [[...inArgs, '-vn', '-map', `0:a:${tracks[0]}`, ...(copy ? [] : atempo), ...enc, output]] };
   }
 
-  const maps = ['-map', '0:v:0', ...(audioOn ? ['-map', `0:a:${track}${track === 0 ? '?' : ''}`] : ['-an'])];
+  const maps = ['-map', '0:v:0', ...(audioOn ? tracks.flatMap((i) => ['-map', `0:a:${i}${i === 0 && tracks.length === 1 ? '?' : ''}`]) : ['-an'])];
+  // MP4/MOV use handler_name for track labels, while WebM/MKV use title.
+  const tags = audioOn && tracks.length > 1 ? tracks.flatMap((i, out) => [
+    `-metadata:s:a:${out}`, `title=${src.audioTracks[i].title}`,
+    `-metadata:s:a:${out}`, `handler_name=${src.audioTracks[i].title}`,
+    `-disposition:a:${out}`, out === 0 ? 'default' : '0',
+  ]) : [];
   let codec;
   if (copy) {
     codec = ['-c', 'copy', '-avoid_negative_ts', 'make_zero'];
@@ -163,5 +175,5 @@ export function buildExportArgs(src, spec, input, output, { palette } = {}) {
     const a = !audioOn ? [] : [...atempo, ...(f.a === 'opus' ? ['-c:a', 'libopus', '-b:a', AUDIO_BR[q]] : ['-c:a', 'aac', '-b:a', AUDIO_BR[q]])];
     codec = [...(chain.length ? ['-vf', chain.join(',')] : []), ...v, ...a];
   }
-  return { copy, durationSec, passes: [[...inArgs, ...maps, ...codec, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
+  return { copy, durationSec, passes: [[...inArgs, ...maps, ...codec, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
 }
