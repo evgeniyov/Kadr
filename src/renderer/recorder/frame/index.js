@@ -1,4 +1,4 @@
-// Region border: turns amber and stops "marching" while the recording is paused.
+// Region border: turns amber while the recording is paused.
 import { initPage, kadr } from '../../../shared/ui.js';
 
 await initPage();

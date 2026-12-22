@@ -11,12 +11,6 @@ body {
   border: 2px dashed rgba(10, 132, 255, 0.95);
   border-radius: 3px;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
-  animation: march 1s linear infinite;
-}
-@keyframes march {
-  50% {
-    border-color: rgba(10, 132, 255, 0.55);
-  }
 }
 .spanel {
   position: fixed;
