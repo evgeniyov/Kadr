@@ -1,5 +1,6 @@
 // Window and display screenshots via ScreenCaptureKit (macOS 14+).
 
+import Accelerate
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -27,16 +28,62 @@ func writePNG(_ image: CGImage, to path: String, scale: Double = 1) throws {
 
 let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
-/// Re-renders an image into sRGB (keeps alpha) so every PNG we hand out has the same
-/// colour space regardless of the display it came from.
+/// Converts an image to sRGB BGRA (premultiplied, rows packed top-down). vImage converts
+/// a 5K display in about 40 ms; drawing it into a CGContext took about 200 ms.
+func renderSRGB(_ image: CGImage) -> CGContext? {
+    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                              bytesPerRow: image.width * 4, space: srgb, bitmapInfo: info) else { return nil }
+    if !convertPixels(of: image, into: ctx) {
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return ctx
+}
+
+private func convertPixels(of image: CGImage, into ctx: CGContext) -> Bool {
+    // Plain 8-bit pixels only: vImage misreads packed 10-bit ones and ignores `decode`.
+    guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.decode == nil,
+          let from = vImage_CGImageFormat(cgImage: image),
+          let to = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: srgb, bitmapInfo: ctx.bitmapInfo),
+          let converter = try? vImageConverter.make(sourceFormat: from, destinationFormat: to),
+          let pixels = image.dataProvider?.data, let source = CFDataGetBytePtr(pixels),
+          CFDataGetLength(pixels) >= image.bytesPerRow * (image.height - 1) + image.width * image.bitsPerPixel / 8
+    else { return false }
+    let input = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: source), height: vImagePixelCount(image.height),
+                              width: vImagePixelCount(image.width), rowBytes: image.bytesPerRow)
+    var output = vImage_Buffer(data: ctx.data, height: vImagePixelCount(ctx.height),
+                               width: vImagePixelCount(ctx.width), rowBytes: ctx.bytesPerRow)
+    return withExtendedLifetime(pixels) { (try? converter.convert(source: input, destination: &output)) != nil }
+}
+
+/// The image in sRGB (keeps alpha), so every PNG we hand out has the same colour space
+/// regardless of the display it came from.
 func toSRGB(_ image: CGImage) -> CGImage {
     if image.colorSpace?.name == CGColorSpace.sRGB { return image }
-    guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                              bytesPerRow: 0, space: srgb,
-                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    else { return image }
-    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    return ctx.makeImage() ?? image
+    return renderSRGB(image)?.makeImage() ?? image
+}
+
+/// Frozen display images live only while the user selects, and the overlay waits for them.
+/// An uncompressed top-down 32-bit BMP takes milliseconds; a 5K PNG took 0.7–2 s to encode
+/// on a busy machine. After the 54-byte header the file is plain BGRA.
+func writeBMP(_ image: CGImage, to path: String) throws {
+    guard let ctx = renderSRGB(image), let data = ctx.data else { throw HelperError.failed("cannot render \(path)") }
+    let size = ctx.bytesPerRow * ctx.height
+    var header = Data("BM".utf8)
+    func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { header.append(contentsOf: $0) } }
+    put(UInt32(54 + size)); put(UInt32(0)); put(UInt32(54))
+    put(UInt32(40)); put(Int32(ctx.width)); put(Int32(-ctx.height)); put(UInt16(1)); put(UInt16(32))
+    put(UInt32(0)); put(UInt32(size)); put(Int32(0)); put(Int32(0)); put(UInt32(0)); put(UInt32(0))
+    let url = URL(fileURLWithPath: path)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    guard FileManager.default.createFile(atPath: path, contents: nil) else { throw HelperError.failed("cannot create \(path)") }
+    let file = try FileHandle(forWritingTo: url)
+    defer { try? file.close() }
+    try file.write(contentsOf: header)
+    // The pixels belong to the context: keep it alive until they are written.
+    try withExtendedLifetime(ctx) {
+        try file.write(contentsOf: Data(bytesNoCopy: data, count: size, deallocator: .none))
+    }
 }
 
 @available(macOS 14.0, *)
@@ -210,7 +257,7 @@ private func captureDisplayImage(filter: SCContentFilter, width: Int, height: In
         cfg.dynamicRange = .sdr
         let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: cfg)
         guard let image = output.sdrImage else { throw HelperError.failed("empty display screenshot") }
-        return toSRGB(image)
+        return image
     }
     let cfg = baseConfiguration(width: width, height: height, cursor: cursor)
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
@@ -244,7 +291,16 @@ private func captureDisplays(_ args: Args, content: SCShareableContent, windowId
     var excludedApps: [SCRunningApplication] = []
     if let pid = args.int("excludePid") { excludedApps = content.applications.filter { $0.processID == pid } }
 
-    return try await withThrowingTaskGroup(of: [String: Any].self) { group in
+    func file(_ display: SCDisplay) -> String {
+        (dir as NSString).appendingPathComponent("display-\(display.displayID)-\(stamp).bmp")
+    }
+    // One display failing fails the capture: do not leave the others' large files behind.
+    var complete = false
+    defer {
+        if !complete { for display in content.displays { try? FileManager.default.removeItem(atPath: file(display)) } }
+    }
+
+    let shots = try await withThrowingTaskGroup(of: [String: Any].self) { group in
         for display in content.displays {
             group.addTask {
                 let filter = excludedApps.isEmpty
@@ -258,8 +314,8 @@ private func captureDisplays(_ args: Args, content: SCShareableContent, windowId
                     cursor: cursor
                 )
                 let grabMs = Int(Date().timeIntervalSince(started) * 1000)
-                let path = (dir as NSString).appendingPathComponent("display-\(display.displayID)-\(stamp).png")
-                try writePNG(image, to: path, scale: scale)
+                let path = file(display)
+                try writeBMP(image, to: path)
                 return [
                     "displayId": Int(display.displayID),
                     "path": path,
@@ -281,4 +337,6 @@ private func captureDisplays(_ args: Args, content: SCShareableContent, windowId
         }
         return results.sorted { rank($0) < rank($1) }
     }
+    complete = true
+    return shots
 }

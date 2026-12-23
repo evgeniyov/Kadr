@@ -112,7 +112,9 @@ async function serveFile(file, type, range) {
     headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
   }
   headers.set('Content-Length', String(size ? end - start + 1 : 0));
-  const body = size ? Readable.toWeb(fs.createReadStream(file, { start, end })) : null;
+  // Whole files are images; a display capture is ~60 MB and loads 2–3× faster in 1 MB pieces.
+  const highWaterMark = status === 200 ? 1024 * 1024 : 64 * 1024;
+  const body = size ? Readable.toWeb(fs.createReadStream(file, { start, end, highWaterMark })) : null;
   return new Response(body, { status, headers });
 }
 

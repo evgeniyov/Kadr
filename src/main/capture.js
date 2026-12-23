@@ -88,11 +88,19 @@ async function captureAllDisplays({ cursor = false } = {}) {
     .filter(Boolean);
 }
 
-function looksBlank(file) {
+// A display capture as a nativeImage. The macOS helper writes top-down 32-bit BMPs: raw
+// BGRA after a 54-byte header, so there is nothing to decode.
+function readShot(shot) {
+  const data = fs.readFileSync(shot.file);
+  if (path.extname(shot.file) !== '.bmp') return nativeImage.createFromBuffer(data);
+  return nativeImage.createFromBitmap(data.subarray(54), { width: shot.pixelWidth, height: shot.pixelHeight });
+}
+
+function looksBlank(shot) {
   // A capture without Screen Recording permission on macOS contains only the wallpaper
   // or is fully black. We only detect the fully-black case cheaply.
   try {
-    const img = nativeImage.createFromBuffer(fs.readFileSync(file)).resize({ width: 64 });
+    const img = readShot(shot).resize({ width: 64 });
     const bmp = img.toBitmap();
     for (let i = 0; i < bmp.length; i += 4) if (bmp[i] > 8 || bmp[i + 1] > 8 || bmp[i + 2] > 8) return false;
     return true;
@@ -120,15 +128,15 @@ function cleanupFrozen(shots) {
   }
 }
 
-// Decoding a frozen display image takes 30–90 ms: done while the user is still selecting,
-// so the crop after the click is instant. (A little later than the capture, so the overlay
-// gets the image file from us first.)
+// Loading a frozen display image takes a while (a PNG has to be decoded too): done while
+// the user is still selecting, so the crop after the click is instant. (A little later than
+// the capture, so the overlay gets the image file from us first.)
 function predecode(shots, delay = 150) {
   setTimeout(() => {
     for (const s of shots || []) {
       if (s.image || s.done) continue;
       try {
-        s.image = nativeImage.createFromBuffer(fs.readFileSync(s.file));
+        s.image = readShot(s);
       } catch {
         /* cropped from the file later */
       }
@@ -137,7 +145,7 @@ function predecode(shots, delay = 150) {
 }
 
 function cropShot(shot, pixelRect) {
-  const img = shot.image || nativeImage.createFromBuffer(fs.readFileSync(shot.file));
+  const img = shot.image || readShot(shot);
   return img.crop(pixelRect);
 }
 
@@ -663,7 +671,7 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
       if (canUseDisplayHelper()) ({ res, shots } = await captureBeforeOverlay({ purpose: 'color', withWindows: false }));
       else {
         shots = await captureAllDisplays();
-        if (shots.length && looksBlank(shots[0].file) && !hasScreenPermission()) warnScreenPermission();
+        if (shots.length && looksBlank(shots[0]) && !hasScreenPermission()) warnScreenPermission();
         res = await runOverlay({ purpose: 'color', shots });
       }
       if (res?.color) {
@@ -713,8 +721,8 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
       const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       const shot = shots.find((s) => String(s.display.id) === String(d.id)) || shots[0];
       if (!shot) throw new Error('no display captured');
-      if (looksBlank(shot.file) && !hasScreenPermission()) warnScreenPermission();
-      const img = nativeImage.createFromBuffer(fs.readFileSync(shot.file));
+      if (looksBlank(shot) && !hasScreenPermission()) warnScreenPermission();
+      const img = readShot(shot);
       return finish(img, { source: 'fullscreen', scale: shot.pixelWidth / shot.display.bounds.width });
     }
 
@@ -727,7 +735,7 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
       ({ res, shots, windows } = await captureBeforeOverlay({ purpose, windowMode: mode === 'window' }));
     } else {
       [shots, windows] = await Promise.all([captureAllDisplays({ cursor: ctx.settings.get('captureCursor') }), windowList({ allLayers: true })]);
-      if (shots.length && looksBlank(shots[0].file) && !hasScreenPermission()) warnScreenPermission();
+      if (shots.length && looksBlank(shots[0]) && !hasScreenPermission()) warnScreenPermission();
       predecode(shots, 300);
       res = await runOverlay({ purpose, shots, windows, windowMode: mode === 'window' });
     }

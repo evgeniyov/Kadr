@@ -147,7 +147,7 @@ function captureHarness({ loading = false, sources = [], displays: suppliedDispl
   const api = load('src/main/capture.js', {
     fs: {
       writeFileSync: (file, data) => writes.push({ file, data }),
-      readFileSync(file) { assert(files.has(file)); return Buffer.from('synthetic screenshot'); },
+      readFileSync(file) { assert(files.has(file)); return file.endsWith('.bmp') ? Buffer.concat([Buffer.alloc(54), Buffer.from('pixels')]) : Buffer.from('synthetic screenshot'); },
       promises: {
         async unlink(file) { unlinks.push(file); files.delete(file); },
         async writeFile(file, data) { writes.push({ file, data }); },
@@ -156,7 +156,7 @@ function captureHarness({ loading = false, sources = [], displays: suppliedDispl
     ...(execFile && { child_process: { execFile: (cmd, args, cb) => execFile(cmd, args, cb, files) } }),
     './context': ctx, electron: {
       app: { focus() {} }, screen, desktopCapturer: { getSources: async () => sources },
-      nativeImage: { createFromBuffer: image },
+      nativeImage: { createFromBuffer: image, createFromBitmap: (data, size) => image(`raw ${data} ${size.width}x${size.height}`) },
       systemPreferences: { getMediaAccessStatus: () => 'granted' },
     },
     './clip': { async writeText() {} },
@@ -276,6 +276,18 @@ async function clickListedWindow(h, opts, displayId = 1) {
   await flush();
   return { payload, target, returned };
 }
+
+test('raw display captures from the helper are cropped from their pixels, without the file header', async () => {
+  const raw = { ...frame, path: '/synthetic/frame.bmp' };
+  const h = captureHarness({
+    captureDisplays: async () => [raw],
+    native: { listWindows: async () => [listedWindow(1, 10, 0, bounds(10, 12, 40, 30))] },
+  });
+  h.files.add(raw.path);
+  const { returned } = await clickListedWindow(h, { mode: 'area', return: true });
+  assert.deepEqual(JSON.parse(returned.data), { data: 'raw pixels 100x80', ...bounds(10, 12, 40, 30) });
+  assert(h.unlinks.includes(raw.path), 'the temporary capture is removed');
+});
 
 test('window highlight includes touching same-app transient windows and clips to the selected display', async () => {
   const left = { id: 2, bounds: bounds(-100, -10, 100, 80), scaleFactor: 1 };

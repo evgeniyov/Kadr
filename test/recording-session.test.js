@@ -43,7 +43,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function sessionHarness(stage) {
+function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = [] } = {}) {
+  const workerParams = [];
   const entered = deferred(), release = deferred(), handlers = {}, sinks = [], notices = [], commands = [];
   const audio = { starts: 0, stops: 0, active: false };
   let serial = 0;
@@ -62,11 +63,13 @@ function sessionHarness(stage) {
     return win;
   };
   const ctx = {
-    isMac: true, paths: { recordings: '/synthetic' }, newId: () => `session${++serial}`,
+    displayById: () => screenOf,
+    isMac, isWin: !isMac, paths: { recordings: '/synthetic' }, newId: () => `session${++serial}`,
     t: (key) => key, notify: (...args) => notices.push(args), handle: (key, fn) => { handlers[key] = fn; },
     settings: { get: (key) => key === 'recording' ? { countdown: 0, systemAudio: stage.startsWith('audio'), mic: stage === 'permission' }
       : key === 'recording.hideControlsWhileRecording' ? true : null, set() {} },
     modules: { native: {
+      listWindows: async () => windows,
       capabilities: () => ({ systemAudio: true }),
       systemAudio: {
         start: async () => {
@@ -92,19 +95,22 @@ function sessionHarness(stage) {
   }
   const api = load('src/main/recording.js', {
     fs: { promises: { unlink: async () => {} } },
-    electron: { app: new EventEmitter(), screen: { getPrimaryDisplay: () => display(1), getAllDisplays: () => [display(1)] },
+    electron: { app: new EventEmitter(), screen: { getPrimaryDisplay: () => screenOf, getAllDisplays: () => [screenOf], getDisplayMatching: () => screenOf },
       systemPreferences: {
         getMediaAccessStatus: (kind) => stage === 'permission' && kind === 'microphone' ? 'not-determined' : 'granted',
         askForMediaAccess: async () => { entered.resolve(); await release.promise; return true; },
       }, powerSaveBlocker: { start: () => 1, stop: () => {} }, globalShortcut: {}, shell: {} },
+    '../renderer/recorder/shared/encoding.mjs': require('../src/renderer/recorder/shared/encoding.mjs'),
     './context': ctx, './basics': {}, './recording/post': {}, './recording/dev-fakes': {},
     './recording/sources': { screenSourceId: async () => {
       if (stage === 'target') { entered.resolve(); await release.promise; }
       return 'screen:1:0';
-    } },
+    }, windowSourceExists: async () => true },
     './recording/sink': { ChunkSink: Sink }, './recording/editor': { register() {} },
     './recording/windows': {
-      createWorker: () => {
+      cursorDisplay: () => screenOf,
+      createWorker: (params) => {
+        workerParams.push(params);
         const win = makeWindow();
         queueMicrotask(() => handlers['recorder:worker-event']({ sender: win.webContents }, {
           sessionId: api._dev.session().id, type: 'ready', ext: 'mp4', stems: stage === 'stem' ? ['mic', 'system'] : [],
@@ -115,8 +121,8 @@ function sessionHarness(stage) {
     },
   });
   api.register();
-  return { api, entered: entered.promise, release, sinks, audio, notices, commands,
-    start: () => handlers['recorder:start']({}, { mode: 'screen' }) };
+  return { api, entered: entered.promise, release, sinks, audio, notices, commands, workerParams,
+    start: (input = { mode: 'screen' }) => handlers['recorder:start']({}, input) };
 }
 
 for (const stage of ['target', 'permission']) {
@@ -187,3 +193,24 @@ test('a disposed worker during start reports failure without leaving an unhandle
   assert.equal(h.sinks.some((sink) => sink.opened), false);
   assert.equal(h.notices.length, 1);
 });
+
+const retina = { id: 1, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, scaleFactor: 2 };
+const wide = { id: 1, bounds: { x: 0, y: 0, width: 1710, height: 1112 }, scaleFactor: 2 };
+const gameWindow = { id: 7, bounds: { x: 0, y: 30, width: 2560, height: 1344 } };
+
+for (const [name, setup, input, expected] of [
+  ['a window', { screenOf: retina, windows: [gameWindow] }, { mode: 'window', sourceId: 'window:7:0', resolution: 720 }, { maxWidth: 1372, maxHeight: 721 }],
+  ['a window at its original size', { screenOf: { ...retina, scaleFactor: 1 }, windows: [gameWindow] }, { mode: 'window', sourceId: 'window:7:0', resolution: 'original' }, { maxWidth: 2560, maxHeight: 1344 }],
+  ['a window that is no longer listed', { screenOf: { ...retina, scaleFactor: 1 } }, { mode: 'window', sourceId: 'window:7:0', resolution: 720 }, { maxWidth: 2560, maxHeight: 1440 }],
+  ['a display with a rounded aspect ratio', { screenOf: wide }, { mode: 'screen', resolution: 720 }, { maxWidth: 1108, maxHeight: 721 }],
+  ['the display of a region, at full size for exact edges,', { screenOf: retina }, { mode: 'region', region: { displayId: 1, x: 10, y: 10, width: 1280, height: 720 }, resolution: 720 }, { maxWidth: 5120, maxHeight: 2880 }],
+  ['a Windows window, scaled by the worker', { isMac: false, screenOf: { ...retina, scaleFactor: 1 }, windows: [gameWindow] }, { mode: 'window', sourceId: 'window:7:0', resolution: 720 }, { maxWidth: 2560, maxHeight: 1440 }],
+]) {
+  test(`recording capture limits: ${name}`, async () => {
+    const h = sessionHarness('normal', setup);
+    const started = await h.start(input);
+    await h.api.cancel();
+    assert.equal(started.ok, true, JSON.stringify(started));
+    assert.deepEqual({ ...h.workerParams[0].capture }, expected);
+  });
+}

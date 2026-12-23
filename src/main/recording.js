@@ -241,13 +241,12 @@ function readOptions(input) {
   };
 }
 
-async function windowDisplay(sourceId) {
+async function windowBounds(sourceId) {
   const m = /^window:(\d+):/.exec(sourceId || '');
   const native = ctx.modules.native;
   if (!m || typeof native?.listWindows !== 'function') return null;
   try {
-    const w = (await native.listWindows())?.find((x) => String(x.id) === m[1]);
-    return w?.bounds ? screen.getDisplayMatching(w.bounds) : null;
+    return (await native.listWindows())?.find((x) => String(x.id) === m[1])?.bounds || null;
   } catch {
     return null;
   }
@@ -267,8 +266,9 @@ async function resolveTarget(opts, input) {
   if (opts.mode === 'window') {
     if (!input.sourceId && !opts.test) return { error: 'no-source' };
     if (!opts.test && !(await sources.windowSourceExists(input.sourceId))) return { error: 'window-gone' };
-    const display = (await windowDisplay(input.sourceId)) || ui.cursorDisplay();
-    return { mode: 'window', display, sourceId: opts.test ? 'test' : input.sourceId, windowName: input.windowName || '' };
+    const bounds = await windowBounds(input.sourceId);
+    const display = bounds ? screen.getDisplayMatching(bounds) : ui.cursorDisplay();
+    return { mode: 'window', display, windowSize: bounds && { width: bounds.width, height: bounds.height }, sourceId: opts.test ? 'test' : input.sourceId, windowName: input.windowName || '' };
   }
   let display = screen.getAllDisplays().find((d) => String(d.id) === String(input.displayId ?? primary.id));
   if (!display && opts.test) display = primary;
@@ -284,23 +284,36 @@ function workerParams(s) {
   const sf = d.scaleFactor || 1;
   let pw = d.width * sf;
   let ph = d.height * sf;
-  let k;
+  let picture = { width: pw, height: ph }; // what ends up in the video, in physical pixels
   if (target.mode === 'region') {
-    k = enc.fitScale(target.region.width * sf, target.region.height * sf, opts.fps);
+    picture = { width: target.region.width * sf, height: target.region.height * sf };
   } else if (target.mode === 'window' && !opts.test) {
-    // Window size is unknown up front: allow up to the largest display.
-    for (const x of screen.getAllDisplays()) {
-      pw = Math.max(pw, x.bounds.width * x.scaleFactor);
-      ph = Math.max(ph, x.bounds.height * x.scaleFactor);
+    if (ctx.isMac && target.windowSize) {
+      pw = target.windowSize.width * sf;
+      ph = target.windowSize.height * sf;
+      picture = { width: pw, height: ph };
+    } else {
+      // Unknown window size (Windows adds invisible borders): allow up to the largest display.
+      for (const x of screen.getAllDisplays()) {
+        pw = Math.max(pw, x.bounds.width * x.scaleFactor);
+        ph = Math.max(ph, x.bounds.height * x.scaleFactor);
+      }
+      picture = null;
     }
-    k = enc.fitScale(pw, ph, opts.fps);
-  } else {
+  }
+  let k = enc.fitScale(picture?.width ?? pw, picture?.height ?? ph, opts.fps);
+  let px = Math.round;
+  // A region is cropped from full-size frames: its edges would shift on scaled ones.
+  if (picture && target.mode !== 'region') {
     const size = enc.recordingSize(pw, ph, opts.resolution, opts.fps);
-    // Let Chromium scale a whole display when the bounds are exact. A rounded
-    // aspect ratio can undershoot the requested size, so leave that to the worker.
-    k = target.mode === 'screen' && size.width * ph === size.height * pw
-      ? size.width / pw
-      : enc.fitScale(pw, ph, opts.fps);
+    const exact = target.mode === 'screen' && size.width * ph === size.height * pw;
+    // macOS scales while it captures. Asking for the output size there spares the worker
+    // from scaling full-size frames, which took almost half of the recorder's CPU time and
+    // all of its GPU time. A rounded aspect ratio may come out a few px below the preset.
+    if (exact || (ctx.isMac && !opts.test)) {
+      k = Math.max(size.width / pw, size.height / ph);
+      px = (v) => Math.ceil(v - 0.01);
+    }
   }
   return {
     sessionId: s.id,
@@ -311,7 +324,7 @@ function workerParams(s) {
     testFail: opts.test ? opts.testFail : null,
     display: { width: d.width, height: d.height, scaleFactor: sf },
     crop: target.mode === 'region' ? { x: target.region.x, y: target.region.y, width: target.region.width, height: target.region.height } : null,
-    capture: { maxWidth: Math.round(pw * k), maxHeight: Math.round(ph * k) },
+    capture: { maxWidth: px(pw * k), maxHeight: px(ph * k) },
     fps: opts.fps,
     format: opts.format,
     resolution: opts.resolution,
