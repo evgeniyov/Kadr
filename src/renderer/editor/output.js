@@ -6,6 +6,7 @@ import { loadBitmap } from './app.js';
 import { bounds } from './objects/index.js';
 import { backgroundMask } from './mask.js';
 import { readPixels } from './pixels.js';
+import { captureLayers, encodeLayers } from './layers.js';
 import { openBgPopover } from './ui/dialogs.js';
 
 // Clipboard images go through core IPC; if that is unavailable (the Electron 44 main-process
@@ -111,11 +112,16 @@ export class Output {
     return this.cache?.key === key ? this.cache.bytes : null;
   }
 
-  async updateLibrary(png) {
+  // `layers` comes from captureLayers() at the moment the PNG was rendered.
+  async updateLibrary(png, layers) {
     if (!this.library) return;
+    const stored = layers && await encodeLayers(layers).catch((e) => {
+      console.warn('the library image stays flat', e);
+      return null;
+    });
     try {
       const saved = await kadr.invoke('library:update-image', {
-        id: this.library.id, baseVersion: this.library.version, data: png,
+        id: this.library.id, baseVersion: this.library.version, data: png, layers: stored,
       });
       if (saved) this.library = saved;
     } catch (e) {
@@ -135,15 +141,17 @@ export class Output {
     return this.#enqueue(() => this.#copy(options));
   }
 
-  async #copy({ silent = false } = {}) {
+  async #copy({ silent = false, onCopied } = {}) {
     try {
       this.app.textEditor?.commit();
       const revision = this.#key('png');
+      const layers = this.library && captureLayers(this.app);
       const png = await this.bytes('png');
       await writeClipboardImage(png);
       if (!silent) toast(t('editor.toast.copied'));
+      onCopied?.();
       // A copied screenshot is "done"; an opened file still has unsaved changes.
-      await this.updateLibrary(png);
+      await this.updateLibrary(png, layers);
       const current = this.#key('png') === revision;
       if (current && !this.app.params.meta?.filePath) this.app.dirty = false;
       return current;
@@ -171,6 +179,7 @@ export class Output {
       this.app.textEditor?.commit();
       const revision = this.#key('png');
       const canvas = this.renderCanvas();
+      const layers = this.library && captureLayers(this.app);
       // Encode the exported file and its library image from one immutable canvas.
       const [data, libraryPng] = await Promise.all([
         canvasToBytes(canvas, fmt, s.jpgQuality ?? 90),
@@ -184,7 +193,7 @@ export class Output {
           : await kadr.invoke('image:save', { data, ext: fmt, saveAs, silent: true, name: saveAs ? name : undefined, folder: saveAs ? folder : undefined });
       if (!file) return null;
       toast(t('editor.toast.saved', { name: String(file).split(/[\\/]/).pop() }));
-      await this.updateLibrary(libraryPng || data);
+      await this.updateLibrary(libraryPng || data, layers);
       if (this.#key('png') === revision) this.app.dirty = false;
       return file;
     } catch (e) {

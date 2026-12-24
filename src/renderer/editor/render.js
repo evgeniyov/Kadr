@@ -236,9 +236,10 @@ export class Renderer {
     this.frozen = null;
   }
 
-  // opts: { layout, backdrop, concealOnly, skip:Set, freezeIndex }
+  // opts: { layout, backdrop, concealOnly, skip:Set, end, freezeIndex }
+  // end: draw only the objects below this index.
   // freezeIndex: objects below this index are cached between frames during an interaction.
-  render(target, { layout: L, backdrop, concealOnly = false, skip = null, freezeIndex = null }) {
+  render(target, { layout: L, backdrop, concealOnly = false, skip = null, end = Infinity, freezeIndex = null }) {
     if (target.width !== L.width || target.height !== L.height) {
       target.width = L.width;
       target.height = L.height;
@@ -275,7 +276,7 @@ export class Renderer {
       }
     }
     ctx.setTransform(1, 0, 0, 1, L.ox, L.oy);
-    for (let i = start; i < objects.length; i++) {
+    for (let i = start; i < Math.min(end, objects.length); i++) {
       const o = objects[i];
       if (skip?.has(o.id)) continue;
       this.drawObject(ctx, o, env);

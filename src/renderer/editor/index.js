@@ -2,6 +2,7 @@
 import { initPage, kadr, t, $, el, toast, isMac, getSettings } from '../../shared/ui.js';
 import { App, loadBitmap } from './app.js';
 import { makeCanvas } from './doc.js';
+import { loadLayers } from './layers.js';
 import { OBJECT_TOOLS } from './consts.js';
 import { drawOverlay } from './overlay.js';
 import { attachInput } from './input.js';
@@ -76,7 +77,16 @@ async function loadBase() {
   }
 }
 
-const loadedBase = await loadBase();
+let layers = null;
+if (params.layers) {
+  try {
+    layers = await loadLayers(params.layers);
+  } catch (e) {
+    console.warn('failed to load layers, opening the flat image', e);
+    params.backdrop = { enabled: false }; // the flat image has its backdrop in it
+  }
+}
+const loadedBase = layers?.base || await loadBase();
 if (!loadedBase) {
   $('#app').replaceChildren(el('div.editor-load-error',
     el('p', t('editor.toast.loadFailed')),
@@ -84,7 +94,7 @@ if (!loadedBase) {
   ));
   kadr.invoke('editor:ready').catch(() => {});
 } else {
-app = new App({ params, settings, base: loadedBase, dom });
+app = new App({ params, settings, base: loadedBase, layers, dom });
 const output = new Output(app);
 app.textEditor = new TextEditor(app, dom.textarea, { save: (options) => output.save(options) });
 app.overlay = (g) => drawOverlay(app, g);
@@ -131,7 +141,9 @@ async function copyAndClose() {
   if (closing) return;
   closing = true;
   try {
-    if (await output.copy({ silent: true })) await kadr.invoke('win:close');
+    // Storing the image in the library takes longer than the copy: do that out of sight.
+    const copied = await output.copy({ silent: true, onCopied: () => kadr.invoke('editor:hide') });
+    await kadr.invoke(copied ? 'win:close' : 'win:show');
   } finally {
     closing = false;
   }
@@ -297,7 +309,7 @@ const meta = params.meta || {};
 document.title = [meta.fileName || meta.windowTitle || meta.appName, 'Kadr'].filter(Boolean).join(' — ');
 document.documentElement.classList.toggle('mac', isMac);
 
-if (app.backdrop.type === 'image' && params.backdropImageUrl) app.loadBackdropImage(params.backdropImageUrl);
+if (app.backdrop.type === 'image' && !layers?.backdrop && params.backdropImageUrl) app.loadBackdropImage(params.backdropImageUrl);
 kadr
   .invoke('native:capabilities')
   .then((c) => (app.caps = c || {}))

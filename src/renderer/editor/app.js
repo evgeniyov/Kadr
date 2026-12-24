@@ -57,16 +57,20 @@ export async function loadBitmap(url) {
 }
 
 export class App extends EventTarget {
-  constructor({ params, settings, base, dom }) {
+  constructor({ params, settings, base, layers, dom }) {
     super();
     this.params = params;
     this.dom = dom;
     this.settings = settings;
     const ed = { ...EXTRA_DEFAULTS, ...(settings.editor || {}) };
-    this.doc = new Doc(base, params.scale || 1);
+    this.doc = new Doc(base, layers?.scale || params.scale || 1, layers || {});
     this.original = base;
     this.history = new History(this.doc, { onChange: () => this.emit('history') });
     this.renderer = new Renderer(this.doc);
+    if (layers?.backdropImage) {
+      this.renderer.bgImage = layers.backdropImage.image;
+      this.backdropImageUrl = layers.backdropImage.url;
+    }
     this.view = new View(dom.viewport, dom.canvas);
     this.view.onChange = () => {
       this.invalidate(false);
@@ -101,7 +105,10 @@ export class App extends EventTarget {
       bgTolerance: ed.bgTolerance ?? 30,
     };
     this.customColors = Array.isArray(ed.customColors) ? ed.customColors.map(normalizeHex) : [];
-    this.backdrop = { ...(ed.backdrop || {}) };
+    // An edited library image has a backdrop of its own (or none). It is not the default for
+    // new captures, so changes to it are not remembered either.
+    this.backdrop = { ...(ed.backdrop || {}), ...params.backdrop };
+    this.ownBackdrop = !!params.backdrop;
     if (params.options?.backdrop) Object.assign(this.backdrop, { enabled: true, innerRadius: 0, shadow: 0 });
     this.backdropVersion = 0;
     this.unit = ed.unit === 'pt' ? 'pt' : 'px';
@@ -486,7 +493,7 @@ export class App extends EventTarget {
     this.backdropVersion++;
     this.dirty = true;
     this.renderer.unfreeze();
-    if (persist) this.persistBackdrop();
+    if (persist && !this.ownBackdrop) this.persistBackdrop();
     this.emit('backdrop');
     this.invalidate();
   }

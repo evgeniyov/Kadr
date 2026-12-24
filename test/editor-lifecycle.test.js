@@ -21,7 +21,7 @@ function harness() {
       });
       let destroyed = false;
       Object.assign(win, {
-        isDestroyed: () => destroyed, setMinimumSize() {}, setContentBounds() {}, setTitle() {}, show() {}, focus() {},
+        isDestroyed: () => destroyed, isVisible: () => true, setMinimumSize() {}, setContentBounds() {}, setTitle() {}, show() {}, focus() {},
         close() {
           let prevented = false;
           win.emit('close', { preventDefault: () => { prevented = true; } });
