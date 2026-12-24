@@ -153,9 +153,10 @@ test('captureWindow / captureDisplays', { skip }, async (t) => {
       assert.equal(prepared, true);
       assert.ok(shots?.length >= 1);
       for (const s of shots) {
-        const png = fs.readFileSync(s.path);
-        assert.equal(png.readUInt32BE(16), s.pixelWidth);
-        assert.equal(png.readUInt32BE(20), s.pixelHeight);
+        const bmp = fs.readFileSync(s.path);
+        assert.equal(bmp.toString('latin1', 0, 2), 'BM');
+        assert.equal(bmp.readInt32LE(18), s.pixelWidth);
+        assert.equal(bmp.readInt32LE(22), -s.pixelHeight, 'top-down rows');
         assert.ok(s.pixelWidth > 0 && s.pixelHeight > 0 && typeof s.displayId === 'number');
       }
     } finally {
