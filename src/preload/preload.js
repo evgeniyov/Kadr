@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 
 const CHANNELS = {
   "invoke": [
+    "app:check-updates",
     "app:choose-file",
     "app:choose-folder",
     "app:confirm",
@@ -12,6 +13,7 @@ const CHANNELS = {
     "app:open-external",
     "app:open-library",
     "app:open-path",
+    "app:open-release",
     "app:permissions",
     "app:request-permission",
     "app:reveal",

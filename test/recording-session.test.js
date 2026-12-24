@@ -214,3 +214,27 @@ for (const [name, setup, input, expected] of [
     assert.deepEqual({ ...h.workerParams[0].capture }, expected);
   });
 }
+
+test('pause and mute toggles act on a running recording and do nothing otherwise', async () => {
+  const h = sessionHarness('toggle');
+  h.api.togglePause(); h.api.toggleMicMuted();
+  assert.deepEqual(h.commands, []);
+  const states = [];
+  const recording = new Promise((resolve) => h.api.events.on('state', (s) => {
+    states.push(s);
+    if (s.status === 'countdown') { h.api.togglePause(); h.api.toggleMicMuted(); }
+    if (s.status === 'recording') resolve();
+  }));
+  assert.equal((await h.start()).ok, true);
+  await recording;
+  assert.equal(h.commands.includes('pause') || h.commands.includes('mute'), false);
+  h.api._dev.session().hasMic = true;
+  h.api.toggleMicMuted(); assert.equal(states.at(-1).micMuted, true);
+  h.api.togglePause(); assert.equal(states.at(-1).status, 'paused');
+  h.api.toggleMicMuted(); assert.equal(states.at(-1).micMuted, false);
+  h.api.togglePause(); assert.equal(states.at(-1).status, 'recording');
+  await h.api.cancel();
+  const sent = h.commands.length;
+  h.api.togglePause(); h.api.toggleMicMuted();
+  assert.equal(h.commands.length, sent);
+});

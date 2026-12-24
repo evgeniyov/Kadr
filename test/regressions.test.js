@@ -174,6 +174,7 @@ test('reset notifies main and renderer of exactly the changed settings sections'
   let loginItem = false;
   let trayVisible = false;
   const app = Object.assign(new EventEmitter(), {
+    getVersion: () => '1.0.0',
     getLoginItemSettings: () => ({ openAtLogin: loginItem }),
     setLoginItemSettings: ({ openAtLogin }) => { loginItem = openAtLogin; },
   });

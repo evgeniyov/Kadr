@@ -1,12 +1,14 @@
 {
   "settings": {
     "invoke": [
+      "app:check-updates",
       "app:choose-folder",
       "app:confirm",
       "app:hotkey-status",
       "app:locale",
       "app:open-library",
       "app:open-path",
+      "app:open-release",
       "app:permissions",
       "app:request-permission",
       "app:suspend-hotkeys",

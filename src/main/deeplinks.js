@@ -1,12 +1,16 @@
 'use strict';
 // URL-scheme automation (like Shottr's deep links), off by default:
 //   kadr://capture/area | fullscreen | window | activeWindow | repeatArea | scrolling | ocr | colorPicker | delayed
+//   (delayed waits and captures as chosen in settings.delayedCapture)
 //   kadr://record  ·  kadr://record/stop  ·  kadr://library  ·  kadr://settings
+//   kadr://record/pause (pause / resume)  ·  kadr://record/mute (mute / unmute the microphone);
+//   both do nothing unless a recording is running
 //   kadr://open-clipboard  ·  kadr://pin-clipboard
 
 const { app } = require('electron');
 const ctx = require('./context');
 
+const RECORD_COMMANDS = new Map([['stop', 'stop'], ['pause', 'togglePause'], ['mute', 'toggleMicMuted']]);
 const CAPTURE_MODES = new Set(['area', 'fullscreen', 'window', 'activeWindow', 'repeatArea', 'scrolling', 'scrollingUp', 'scrollingManual', 'ocr', 'translate', 'colorPicker', 'delayed']);
 
 function run(url) {
@@ -25,7 +29,7 @@ function run(url) {
   const [cmd, arg] = parts;
   const m = ctx.modules;
   if (cmd === 'capture' && CAPTURE_MODES.has(arg || 'area')) m.capture?.start({ mode: arg || 'area' });
-  else if (cmd === 'record') arg === 'stop' ? m.recording?.stop() : m.recording?.openPanel();
+  else if (cmd === 'record') m.recording?.[RECORD_COMMANDS.get(arg) || 'openPanel']();
   else if (cmd === 'library') m.library?.openWindow();
   else if (cmd === 'settings') m.settingsWindow?.open();
   else if (cmd === 'open-clipboard') m.tray?.openClipboard();

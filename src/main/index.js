@@ -150,6 +150,7 @@ async function start() {
     editor: safeRequire('./editor'),
     recording: safeRequire('./recording'),
     settingsWindow: safeRequire('./settings-window'),
+    updates: safeRequire('./updates'),
     deeplinks: safeRequire('./deeplinks'),
     tray: safeRequire('./tray'),
     hotkeys: safeRequire('./hotkeys'),

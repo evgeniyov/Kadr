@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
-const { app, screen, desktopCapturer, nativeImage, systemPreferences } = require('electron');
+const { app, screen, desktopCapturer, globalShortcut, nativeImage, systemPreferences } = require('electron');
 const clip = require('./clip');
 const ctx = require('./context');
 
@@ -663,7 +663,11 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
   let delivered = false;
   try {
     prepareToCapture();
-    if (mode === 'delayed') await countdown(3);
+    if (mode === 'delayed') {
+      const after = ctx.settings.get('delayedCapture');
+      if (!(await countdown(after.seconds))) return null;
+      mode = after.mode;
+    }
     if (toEditor) editor.prepareEditor();
 
     if (mode === 'colorPicker') {
@@ -726,7 +730,7 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
       return finish(img, { source: 'fullscreen', scale: shot.pixelWidth / shot.display.bounds.width });
     }
 
-    // Interactive modes: area / window / ocr / delayed
+    // Interactive modes: area / window / ocr / translate
     const textMode = mode === 'ocr' || mode === 'translate';
     const purpose = textMode ? 'ocr' : returnResult ? 'return' : 'area';
     let res;
@@ -838,6 +842,7 @@ async function copyTranslation(text) {
 }
 
 // Small centered countdown for delayed screenshots (content-protected → never captured).
+// Resolves false when the user pressed Esc.
 async function countdown(seconds) {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const size = 140;
@@ -861,9 +866,26 @@ async function countdown(seconds) {
   win.setIgnoreMouseEvents(true);
   win.setContentProtection(true);
   win.once('ready-to-show', () => win.showInactive());
-  await new Promise((r) => setTimeout(r, seconds * 1000));
+  // A click-through, non-focusable window can't get key events: listen for Esc globally.
+  let esc = false;
+  let cancelled = false;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, seconds * 1000);
+    try {
+      esc = !globalShortcut.isRegistered('Escape') && globalShortcut.register('Escape', () => {
+        cancelled = true;
+        clearTimeout(timer);
+        resolve();
+      });
+    } catch (e) {
+      console.warn('[capture] Esc is not available', e.message);
+    }
+  });
+  if (esc) globalShortcut.unregister('Escape');
   if (!win.isDestroyed()) win.destroy();
+  if (cancelled) return false;
   await new Promise((r) => setTimeout(r, 120));
+  return true;
 }
 
 /**

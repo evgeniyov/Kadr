@@ -19,6 +19,8 @@ const ACTIONS = {
   delayed: capture('delayed'),
   record: () => ctx.modules.recording?.toggle(),
   recordStop: () => ctx.modules.recording?.stop(),
+  recordPauseResume: () => ctx.modules.recording?.togglePause(),
+  recordMuteUnmute: () => ctx.modules.recording?.toggleMicMuted(),
   openClipboard: () => ctx.modules.tray?.openClipboard(),
   pinClipboard: () => ctx.modules.tray?.pinClipboard(),
   library: () => ctx.modules.library?.openWindow(),

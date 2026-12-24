@@ -108,8 +108,8 @@ function buildMenu() {
           { label: `${t('action.recordStop')}  ${formatElapsed(recState.elapsedMs)}`, accelerator: accel('recordStop') || accel('record'), click: () => rec?.stop() },
           ...(recState.status === 'recording' || recState.status === 'paused'
             ? [
-                recState.status === 'paused' ? { label: t('action.recordResume'), click: () => rec?.resume?.() } : { label: t('action.recordPause'), click: () => rec?.pause?.() },
-                ...(recState.hasMic ? [{ label: t('action.recordMuteMic'), type: 'checkbox', checked: !!recState.micMuted, click: () => rec?.setMicMuted?.(!recState.micMuted) }] : []),
+                recState.status === 'paused' ? { label: t('action.recordResume'), accelerator: accel('recordPauseResume'), click: () => rec?.resume?.() } : { label: t('action.recordPause'), accelerator: accel('recordPauseResume'), click: () => rec?.pause?.() },
+                ...(recState.hasMic ? [{ label: t('action.recordMuteMic'), accelerator: accel('recordMuteUnmute'), type: 'checkbox', checked: !!recState.micMuted, click: () => rec?.setMicMuted?.(!recState.micMuted) }] : []),
               ]
             : []),
         ]
@@ -118,7 +118,7 @@ function buildMenu() {
     { label: t('action.ocr'), accelerator: accel('ocr'), click: capture('ocr') },
     { label: t('action.translate'), accelerator: accel('translate'), click: capture('translate') },
     { label: t('action.colorPicker'), accelerator: accel('colorPicker'), click: capture('colorPicker') },
-    { label: t('action.delayed'), accelerator: accel('delayed'), click: capture('delayed') },
+    { label: t('action.delayed', { n: ctx.settings.get('delayedCapture.seconds') }), accelerator: accel('delayed'), click: capture('delayed') },
     { type: 'separator' },
     { label: t('action.openClipboard'), accelerator: accel('openClipboard'), click: openClipboard },
     { label: t('action.pinClipboard'), accelerator: accel('pinClipboard'), click: pinClipboard },
@@ -128,6 +128,7 @@ function buildMenu() {
     { type: 'separator' },
     { label: t('action.library'), accelerator: accel('library'), click: () => ctx.modules.library?.openWindow() },
     { label: t('action.settings'), accelerator: ctx.isMac ? 'Command+,' : undefined, click: () => ctx.modules.settingsWindow?.open() },
+    { label: t('action.checkUpdates', { v: app.getVersion() }), click: () => ctx.modules.updates?.checkFromMenu() },
     { type: 'separator' },
     { label: t('action.quit'), accelerator: ctx.isMac ? 'Command+Q' : undefined, click: () => (ctx.modules.permissions ? ctx.modules.permissions.quitApp() : app.quit()) },
   ];
@@ -173,7 +174,7 @@ function register() {
   syncVisibility();
   ctx.settings.on('change', (s, patch) => {
     if ('showTrayIcon' in patch) syncVisibility();
-    if ('language' in patch || 'hotkeys' in patch) refresh();
+    if ('language' in patch || 'hotkeys' in patch || 'delayedCapture' in patch) refresh();
   });
   const rec = ctx.modules.recording;
   rec?.events?.on('state', (s) => {

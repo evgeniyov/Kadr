@@ -57,7 +57,7 @@ no bundler, framework, or TypeScript. The interface supports Russian and English
 
 | Path | Owner |
 |---|---|
-| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,pin,preview,ocr,settings-window,scroll-capture,ffmpeg}.js` | core |
+| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates}.js` | core |
 | `src/renderer/{overlay,preview,pin,library,settings,scroller}/` | core |
 | `src/shared/*`, `src/shared/i18n/core.mjs` | core |
 | `src/main/editor.js`, `src/renderer/editor/`, `src/shared/i18n/editor.mjs` | editor |
@@ -84,6 +84,9 @@ this contract, ask for it in your final report.
   and `app:request-permission(kind)`.
   `app:confirm({message, detail, ok, cancel, danger})` returns a boolean.
   `app:permissions` returns `{screen, accessibility, microphone}`.
+  `app:check-updates` asks GitHub for the latest release and returns
+  `{ status: 'newer'|'current'|'rateLimit'|'error', version? }`. `app:open-release` opens the
+  page of the release it found. The renderer never supplies that URL.
 - Clipboard calls are `clipboard:write-image(pngBytes)`, `clipboard:write-text(text)`,
   `clipboard:read-text`, and `clipboard:read-image`. The last returns PNG bytes or null.
 - `image:save({data, ext, name?, saveAs?, silent?})` returns a path or null. It uses the default
@@ -100,6 +103,7 @@ The core module implements these calls for all modules.
 - `capture:start({ mode, return? })` accepts these modes.
   `area fullscreen window activeWindow repeatArea
   scrolling scrollingUp scrollingManual ocr colorPicker delayed`.
+  `delayed` counts down, then captures as set in `settings.delayedCapture`. Esc cancels the countdown.
   In `area`, `window`, and `fullscreen` modes, set `return: true` to get
   `{ data: pngBytes, scale, width, height } | null` and skip the normal steps after capture.
   The editor uses this option for "Add capture".
@@ -193,7 +197,7 @@ The core module implements these calls for all modules.
 ### Recorder
 
 `src/main/recording.js` exports
-`{ register(), openPanel(opts?), toggle(), stop(), cancel(), isRecording(), events }`.
+`{ register(), openPanel(opts?), toggle(), stop(), cancel(), isRecording(), togglePause(), toggleMicMuted(), events }`.
 The renderer lives in `src/renderer/recorder/**`.
 `events` is an `EventEmitter` that emits `'state'` with
 `{ status: 'idle'|'countdown'|'recording'|'paused'|'processing', startedAt, elapsedMs }`.

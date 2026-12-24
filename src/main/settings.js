@@ -29,10 +29,12 @@ function baseDefaults() {
     jpgQuality: 90,
     downscaleRetina: false,
     captureCursor: false,
+    delayedCapture: { seconds: 3, mode: 'area' }, // 3 | 5 | 10; area | fullscreen | activeWindow
     detectBlocks: true, // highlight posts, cards, pictures inside windows in the selection overlay
     playSound: true,
     previewTimeout: 6, // seconds, 0 = keep
     deepLinks: false, // kadr:// URL commands (automation)
+    updates: { auto: false, lastCheck: 0, notified: '' }, // daily check; last version the user was told about
     firstRunDone: false,
     screenAccessRequestedFor: '', // build id that already asked for Screen Recording
     screenAccessConfirmedFor: '',
@@ -69,6 +71,8 @@ function baseDefaults() {
       delayed: '',
       record: `${mod}+Shift+0`,
       recordStop: '',
+      recordPauseResume: '',
+      recordMuteUnmute: '',
       openClipboard: '',
       pinClipboard: '',
       library: '',

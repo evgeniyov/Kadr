@@ -1,7 +1,7 @@
 'use strict';
 // Hidden real renderers, isolated userData, synthetic files and fake media devices only.
 // Run explicitly on a machine with a graphical session: npm run test:electron.
-const { app, session, nativeImage, dialog, globalShortcut, screen } = require('electron');
+const { app, session, nativeImage, dialog, globalShortcut, net, screen, shell } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -225,6 +225,53 @@ async function resetHotkeys() {
     Object.assign(globalShortcut, { register, unregister });
   }
 }
+
+// Settings → About against a fake GitHub answer; the page opens only through the main process.
+async function updateCheck() {
+  const { fetch } = net, { openExternal } = shell, opened = [];
+  // Pages load through net.fetch too: replace only the GitHub request.
+  net.fetch = async (url, init) => (String(url).startsWith('https://api.github.com/')
+    ? Response.json({ tag_name: 'v999.0.1', html_url: 'https://github.com/evgeniyov/Kadr/releases/tag/v999.0.1' })
+    : fetch.call(net, url, init));
+  shell.openExternal = async (url) => { opened.push(url); };
+  try {
+    require('../../src/main/updates').register();
+    const settings = ctx.createWindow('settings', { show: false, params: { tab: 'about' } });
+    await until(settings, "!!document.querySelector('.about + .group .btn:not(.primary)')");
+    await settings.webContents.executeJavaScript("document.querySelector('.about + .group .btn:not(.primary)').click()");
+    await until(settings, "document.querySelector('[role=status]').textContent.includes('999.0.1')");
+    await settings.webContents.executeJavaScript("document.querySelector('.about + .group .btn.primary').click()");
+    await wait(200);
+    assert.deepEqual(opened, ['https://github.com/evgeniyov/Kadr/releases/tag/v999.0.1']);
+    settings.destroy();
+    console.log('PASS update check shows the new version and opens its release page');
+  } finally {
+    net.fetch = fetch;
+    shell.openExternal = openExternal;
+  }
+}
+
+// Esc is faked, so nothing is captured and no real shortcut is taken.
+async function delayedCountdown() {
+  const { register, unregister, isRegistered } = globalShortcut;
+  let esc = null;
+  globalShortcut.isRegistered = () => false;
+  globalShortcut.register = (key, fn) => { assert.equal(key, 'Escape'); esc = fn; return true; };
+  globalShortcut.unregister = () => { esc = null; };
+  try {
+    ctx.settings.set({ delayedCapture: { seconds: 10 } });
+    const capturing = require('../../src/main/capture').start({ mode: 'delayed' });
+    const win = ctx.windowsOfKind('overlay')[0];
+    await until(win, "document.querySelector('#countdown span')?.textContent === '10'");
+    esc();
+    assert.equal(await capturing, null);
+    assert.equal(win.isDestroyed(), true);
+    assert.equal(esc, null);
+    console.log('PASS delayed countdown uses the chosen delay and Esc cancels it');
+  } finally {
+    Object.assign(globalShortcut, { register, unregister, isRegistered });
+  }
+}
 const deadline = setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 90000);
 app.whenReady().then(async () => {
   app.dock?.hide();
@@ -345,7 +392,7 @@ app.whenReady().then(async () => {
   assert.equal(range[0], 206); assert.equal(range[1], 20); assert(range[2].startsWith('bytes 10-29/'));
   console.log('PASS video editor playback and byte-range seek response');
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, resetHotkeys]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

@@ -698,6 +698,16 @@ function setMicMuted(muted) {
   emitState();
 }
 
+// Shortcuts and deep links: nothing happens unless a recording is running.
+function togglePause() {
+  if (rec?.phase === 'paused') resume();
+  else pause();
+}
+
+function toggleMicMuted() {
+  if (rec?.phase === 'recording' || rec?.phase === 'paused') setMicMuted(!rec.micMuted);
+}
+
 function stop() {
   const s = rec;
   if (!s) return Promise.resolve(null);
@@ -1086,6 +1096,8 @@ module.exports = {
   pause,
   resume,
   setMicMuted,
+  togglePause,
+  toggleMicMuted,
   // Test hooks for `--dev` scripts only.
   _dev: {
     options: devOptions,

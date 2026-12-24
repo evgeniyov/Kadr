@@ -28,7 +28,7 @@ const COLOR_FORMATS = [
 
 const HOTKEYS = [
   ['settings.group.hotCapture', ['area', 'fullscreen', 'window', 'activeWindow', 'repeatArea', 'scrolling', 'ocr', 'translate', 'colorPicker', 'delayed']],
-  ['settings.group.hotRecord', ['record', 'recordStop']],
+  ['settings.group.hotRecord', ['record', 'recordStop', 'recordPauseResume', 'recordMuteUnmute']],
   ['settings.group.hotOther', ['openClipboard', 'pinClipboard', 'library', 'settings']],
 ];
 
@@ -46,8 +46,8 @@ function patchFor(key, value) {
 }
 const set = (key, value) => setSettings(patchFor(key, value));
 
-function row(labelKey, control, hintKey) {
-  return el('div.row', el('div.row-label', el('span', t(labelKey)), hintKey ? el('small', t(hintKey)) : null), el('div.row-control', control));
+function row(labelKey, control, hintKey, vars) {
+  return el('div.row', el('div.row-label', el('span', t(labelKey, vars)), hintKey ? el('small', t(hintKey)) : null), el('div.row-control', control));
 }
 
 function group(titleKey, rows) {
@@ -328,6 +328,27 @@ async function micOptions() {
   });
 }
 
+function updatesGroup() {
+  const status = el('small.hidden', { role: 'status' });
+  const open = el('button.btn.primary.hidden', { onclick: () => kadr.invoke('app:open-release') }, t('updates.open'));
+  const check = el('button.btn', {
+    onclick: async () => {
+      check.disabled = true;
+      open.classList.add('hidden');
+      status.classList.remove('hidden');
+      status.textContent = t('updates.checking');
+      const result = await kadr.invoke('app:check-updates').catch(() => ({ status: 'error' }));
+      status.textContent = t(`updates.${result.status}`, { v: result.version });
+      open.classList.toggle('hidden', result.status !== 'newer');
+      check.disabled = false;
+    },
+  }, t('updates.check'));
+  return group(null, [
+    el('div.row', el('div.row-label', el('span', t('updates.title')), status), el('div.row-control', open, check)),
+    row('updates.auto', toggle('updates.auto'), 'updates.autoHint'),
+  ]);
+}
+
 const TABS = {
   async general() {
     return [
@@ -366,6 +387,10 @@ const TABS = {
   async capture() {
     return [
       group('settings.group.capture', [row('settings.captureCursor', toggle('captureCursor')), row('settings.detectBlocks', toggle('detectBlocks')), row('settings.downscaleRetina', toggle('downscaleRetina'))]),
+      group('settings.group.delayed', [
+        row('settings.delayed.seconds', segmented('delayedCapture.seconds', [3, 5, 10].map((n) => [n, t('recorder.options.seconds', { n })])), 'settings.delayed.secondsHint'),
+        row('settings.delayed.mode', select('delayedCapture.mode', ['area', 'fullscreen', 'activeWindow'].map((m) => [m, t(`settings.delayed.${m}`)]))),
+      ]),
       group('settings.group.window', [isMac ? row('settings.windowShadow', toggle('windowCapture.shadow')) : null, row('settings.windowBackdrop', toggle('windowCapture.backdrop'))]),
       group('settings.group.scrolling', [row('settings.scrollAuto', toggle('scrolling.auto')), row('settings.scrollMaxHeight', number('scrolling.maxHeight', { min: 2000, max: 32000, step: 1000 }))]),
       group('settings.group.color', [row('settings.colorFormat', select('colorFormat', COLOR_FORMATS.map(([v, ex]) => [v, ex]))) ]),
@@ -377,7 +402,7 @@ const TABS = {
     const status = await kadr.invoke('app:hotkey-status');
     return [
       el('p.hint-text', t('settings.hotkeysHint')),
-      ...HOTKEYS.map(([title, keys]) => group(title, keys.map((k) => row(`action.${k}`, hotkeyField(k, status))))),
+      ...HOTKEYS.map(([title, keys]) => group(title, keys.map((k) => row(`action.${k}`, hotkeyField(k, status), null, { n: get('delayedCapture.seconds') })))),
     ];
   },
 
@@ -515,6 +540,7 @@ const TABS = {
         el('p', t('settings.about.text')),
         el('p', t('settings.about.github'))
       ),
+      updatesGroup(),
     ];
   },
 };
