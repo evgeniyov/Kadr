@@ -479,10 +479,13 @@ async function clickRings() {
     assert.deepEqual(await recorder._dev.start({ highlightClicks: true, resolution: 'original', format: 'mp4', testDisplay, ...opts }), { ok: true });
     await recording;
     const { worker, fakeClicks } = recorder._dev.session();
-    // Counts frames whose pixels were copied after the capture.
+    // Counts frames whose pixels were copied after the capture, and notes when the last frame was sent.
     await worker.webContents.executeJavaScript(`{
       const Native = VideoFrame;
       window.copies = 0;
+      window.sentAt = performance.now();
+      const write = WritableStreamDefaultWriter.prototype.write;
+      WritableStreamDefaultWriter.prototype.write = function (frame) { sentAt = performance.now(); return write.call(this, frame); };
       window.VideoFrame = new Proxy(Native, { construct(T, args) { if (ArrayBuffer.isView(args[0])) copies++; return Reflect.construct(T, args); } });
       const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage;
       OffscreenCanvasRenderingContext2D.prototype.drawImage = function (...args) { copies++; return draw.apply(this, args); };
@@ -490,6 +493,8 @@ async function clickRings() {
     await wait(900);
     if (click) fakeClicks.emit({ x: x + click[0], y: y + click[1], window });
     await wait(1000);
+    // On a still picture only the ring sends frames. A slow machine sends the last one late.
+    if (opts.testStillAfterMs) await until(worker, 'performance.now() - sentAt > 500');
     const copies = await worker.webContents.executeJavaScript('copies');
     const saved = await recorder.stop();
     assert.deepEqual([saved.width, saved.height], size, name);
