@@ -26,7 +26,7 @@ let dir;
 let clip;
 
 function run(args) {
-  const r = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args], { encoding: null, timeout: 120000, maxBuffer: 256 * 1024 * 1024 });
+  const r = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args], { encoding: null, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024 * 1024 });
   assert.equal(r.status, 0, r.stderr?.toString());
   return r.stdout;
 }

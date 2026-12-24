@@ -35,11 +35,18 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Install FFmpeg
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
-        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+      # The FFmpeg that ships, not the newest one in Homebrew: 9.1 hangs on the export tests.
+      - uses: actions/cache@v5
+        id: ffmpeg
+        with:
+          path: resources/bin/ffmpeg/darwin-arm64
+          key: ffmpeg-darwin-arm64-${{ hashFiles('scripts/build-ffmpeg.sh', 'resources/licenses/ffmpeg/sources.txt') }}
+      - if: steps.ffmpeg.outputs.cache-hit != 'true'
+        name: Build FFmpeg
+        run: |
+          python3 -m pip install --user --break-system-packages meson ninja
+          export PATH="$(python3 -m site --user-base)/bin:$PATH"
+          npm run build:ffmpeg
       - run: npm ci
       - run: npm test
       - run: npm run build:helper:mac
