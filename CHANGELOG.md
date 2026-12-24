@@ -9,6 +9,7 @@
 - New screen recordings appear in the library with a preview and duration. Filter the library by screenshots or recordings.
 - On macOS, text recognition reads every language that Apple Vision supports, including Chinese, Japanese, Korean, Arabic, and Thai. Translate into any language that Apple Translation offers on your Mac. On Windows, choose from 20 languages for the online translator.
 - Choose the delay and the capture mode for a delayed screenshot. Escape cancels the countdown.
+- Highlight mouse clicks in screen recordings. Turn on **Highlight clicks** in the recording panel to draw a short ring around each click. It is off by default and needs no extra permission.
 - Pause or mute a recording with a global shortcut or a `kadr://` link.
 - Check for updates in Settings. The automatic daily check is off until you turn it on.
 - Default file names follow the interface language, so English names no longer contain Russian words. Names you typed yourself stay as they are.
