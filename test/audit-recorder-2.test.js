@@ -109,7 +109,7 @@ test('paused recorder drains and releases frames, stops polling and resumes both
     stop() { this.state = 'inactive'; this.stopEvent(); },
   };
   const context = {
-    recorder: null, stemRecorders: [], micMeter: () => 0.5, levelTimer: null, stopping: false,
+    P: {}, recorder: null, stemRecorders: [], micMeter: () => 0.5, levelTimer: null, stopping: false,
     chunkChain: Promise.resolve(), stemChains: {}, bytes: 0, writeFailed: false,
     teardown() { context.pipeline.stop(); },
     report: (event) => events.push(event),
