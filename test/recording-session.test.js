@@ -43,7 +43,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = [] } = {}) {
+function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = [], highlightClicks = false } = {}) {
+  const clicks = { starts: [], stops: 0, listener: null };
   const workerParams = [];
   const entered = deferred(), release = deferred(), handlers = {}, sinks = [], notices = [], commands = [];
   const audio = { starts: 0, stops: 0, active: false };
@@ -52,6 +53,7 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
     const win = new EventEmitter(), wc = new EventEmitter();
     let destroyed = false;
     Object.assign(wc, { id: ++serial, send: (channel, message) => {
+      if (message?.cmd === 'click') clicks.drawn = [...(clicks.drawn || []), message.click];
       commands.push(message?.cmd);
       if (stage === 'send-reject' && message?.cmd === 'start') throw new Error('synthetic disposed frame');
       if (message?.cmd === 'start') queueMicrotask(() => handlers['recorder:worker-event']({ sender: wc }, {
@@ -66,11 +68,20 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
     displayById: () => screenOf,
     isMac, isWin: !isMac, paths: { recordings: '/synthetic' }, newId: () => `session${++serial}`,
     t: (key) => key, notify: (...args) => notices.push(args), handle: (key, fn) => { handlers[key] = fn; },
-    settings: { get: (key) => key === 'recording' ? { countdown: 0, systemAudio: stage.startsWith('audio'), mic: stage === 'permission' }
+    settings: { get: (key) => key === 'recording' ? { countdown: 0, systemAudio: stage.startsWith('audio'), mic: stage === 'permission', highlightClicks }
       : key === 'recording.hideControlsWhileRecording' ? true : null, set() {} },
     modules: { native: {
       listWindows: async () => windows,
-      capabilities: () => ({ systemAudio: true }),
+      capabilities: () => ({ systemAudio: true, mouseClicks: stage !== 'clicks-unsupported' }),
+      mouseClicks: {
+        start: async (target, listener) => {
+          clicks.starts.push(target.windowId);
+          if (stage === 'clicks-reject') throw new Error('synthetic helper failure');
+          if (stage === 'clicks-pending') { entered.resolve(); await release.promise; }
+          clicks.listener = listener;
+        },
+        stop: async () => { clicks.stops++; clicks.listener = null; },
+      },
       systemAudio: {
         start: async () => {
           audio.starts++;
@@ -117,11 +128,12 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
         }));
         return win;
       },
+      overControls: (win, { x }) => x === 13,
       closeWindow: (win) => { if (win && !win.isDestroyed()) win.close(); },
     },
   });
   api.register();
-  return { api, entered: entered.promise, release, sinks, audio, notices, commands, workerParams,
+  return { api, entered: entered.promise, release, sinks, audio, clicks, notices, commands, workerParams,
     start: (input = { mode: 'screen' }) => handlers['recorder:start']({}, input) };
 }
 
@@ -237,4 +249,67 @@ test('pause and mute toggles act on a running recording and do nothing otherwise
   const sent = h.commands.length;
   h.api.togglePause(); h.api.toggleMicMuted();
   assert.equal(h.commands.length, sent);
+});
+
+async function recordClicks(stage, input, setup) {
+  const h = sessionHarness(stage, { highlightClicks: true, ...setup });
+  const recording = new Promise((resolve) => h.api.events.on('state', (s) => { if (s.status === 'recording') resolve(); }));
+  assert.equal((await h.start(input)).ok, true);
+  await recording;
+  await new Promise((resolve) => setImmediate(resolve));
+  return h;
+}
+
+test('clicks reach the worker only while recording and not from the recording controls', async () => {
+  const h = await recordClicks('clicks');
+  const { listener } = h.clicks;
+  listener({ x: 1, y: 1 });
+  listener({ x: 13, y: 1 });
+  h.api.pause();
+  listener({ x: 2, y: 1 });
+  h.api.resume();
+  listener({ x: 3, y: 1 });
+  await h.api.cancel();
+  listener({ x: 4, y: 1 });
+  assert.deepEqual(h.clicks.drawn.map((c) => c.x), [1, 3]);
+  assert.deepEqual([h.clicks.starts, h.clicks.stops], [[null], 1]);
+});
+
+test('a window recording asks for clicks on that window', async () => {
+  const h = await recordClicks('clicks', { mode: 'window', sourceId: 'window:7:0' });
+  assert.deepEqual(h.clicks.starts, [7]);
+  await h.api.cancel();
+});
+
+test('stopping a recording stops listening once', async () => {
+  const h = await recordClicks('clicks');
+  await h.api.stop();
+  assert.equal(h.api._dev.session(), null);
+  assert.equal(h.clicks.stops, 1);
+});
+
+test('cancelling while the helper is still starting to listen stops it afterwards', async () => {
+  const h = await recordClicks('clicks-pending');
+  await h.entered;
+  const cancelling = h.api.cancel();
+  h.release.resolve();
+  await cancelling;
+  assert.deepEqual([h.clicks.listener, h.clicks.stops], [null, 1]);
+});
+
+test('a recording goes on without rings when the helper cannot listen', async () => {
+  const h = await recordClicks('clicks-reject');
+  assert.equal(h.api._dev.session().phase, 'recording');
+  assert.equal(h.notices.length, 0);
+  await h.api.cancel();
+  assert.equal(h.api._dev.session(), null);
+});
+
+test('clicks are not listened to when the option is off or unsupported', async () => {
+  for (const [stage, highlightClicks] of [['clicks', false], ['clicks-unsupported', true]]) {
+    const h = await recordClicks(stage, undefined, { highlightClicks });
+    assert.equal(h.workerParams[0].highlightClicks, false);
+    await h.api.cancel();
+    assert.deepEqual([h.clicks.starts.length, h.clicks.stops], [0, 0]);
+  }
 });

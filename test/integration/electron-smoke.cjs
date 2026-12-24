@@ -456,6 +456,75 @@ async function recordingResolution() {
   settings.destroy();
 }
 
+// Fake clicks on the synthetic source: the ring sits on the click, grows, fades and is gone
+// at the end, also when the source stops delivering frames. Uses the settings of recordingResolution.
+async function clickRings() {
+  const recorder = ctx.modules.recording;
+  const { x, y } = screen.getPrimaryDisplay().bounds;
+  const testDisplay = { width: 960, height: 640, scaleFactor: 1 };
+  const region = { displayId: screen.getPrimaryDisplay().id, x: 80, y: 40, width: 800, height: 560 };
+  const window = { x: x + 300, y: y + 200, width: 480, height: 320 }; // half the size of the picture
+  for (const [name, opts, click, size, at] of [
+    ['screen', { mode: 'screen' }, [600, 200], [960, 640], [600, 200]],
+    ['still screen', { mode: 'screen', testStillAfterMs: 500 }, [600, 200], [960, 640], [600, 200]],
+    ['still region', { mode: 'region', region, testStillAfterMs: 500 }, [600, 200], [800, 560], [520, 160]],
+    ['still region, smaller', { mode: 'region', region, resolution: 480, testStillAfterMs: 500 }, [600, 200], [686, 480], [445.9, 137.1]],
+    ['still window', { mode: 'window', testStillAfterMs: 500 }, [600, 300], [960, 640], [600, 200]],
+    ['option off', { mode: 'screen', highlightClicks: false }, null, [960, 640], null],
+  ]) {
+    const recording = new Promise((resolve) => {
+      const onState = ({ status }) => { if (status === 'recording') { recorder.events.off('state', onState); resolve(); } };
+      recorder.events.on('state', onState);
+    });
+    assert.deepEqual(await recorder._dev.start({ highlightClicks: true, resolution: 'original', format: 'mp4', testDisplay, ...opts }), { ok: true });
+    await recording;
+    const { worker, fakeClicks } = recorder._dev.session();
+    // Counts frames whose pixels were copied after the capture.
+    await worker.webContents.executeJavaScript(`{
+      const Native = VideoFrame;
+      window.copies = 0;
+      window.VideoFrame = new Proxy(Native, { construct(T, args) { if (ArrayBuffer.isView(args[0])) copies++; return Reflect.construct(T, args); } });
+      const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage;
+      OffscreenCanvasRenderingContext2D.prototype.drawImage = function (...args) { copies++; return draw.apply(this, args); };
+    } 0`);
+    await wait(900);
+    if (click) fakeClicks.emit({ x: x + click[0], y: y + click[1], window });
+    await wait(1000);
+    const copies = await worker.webContents.executeJavaScript('copies');
+    const saved = await recorder.stop();
+    assert.deepEqual([saved.width, saved.height], size, name);
+    if (!click) {
+      assert.equal(copies, 0, 'without the option no frame is copied');
+      continue;
+    }
+    const [w, h] = size;
+    const decoded = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-i', saved.path, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { timeout: 20000, maxBuffer: 2 ** 30 });
+    assert.equal(decoded.status, 0, decoded.stderr?.toString());
+    const rings = [];
+    let last = null;
+    for (let start = 0; start < decoded.stdout.length; start += w * h * 3) {
+      last = null;
+      const [left, top] = at.map((v) => Math.round(v) - 40);
+      // The click is on the green quarter: yellow differs from it, and from the white box, in red and blue.
+      for (let py = top; py < top + 80; py++) for (let px = left; px < left + 80; px++) {
+        const o = start + (py * w + px) * 3;
+        if (decoded.stdout[o] < 130 || decoded.stdout[o + 2] > 110) continue;
+        last ??= { x0: px, x1: px, y0: py, y1: py, red: 0 };
+        last = { x0: Math.min(last.x0, px), x1: Math.max(last.x1, px), y0: Math.min(last.y0, py), y1: Math.max(last.y1, py), red: Math.max(last.red, decoded.stdout[o]) };
+      }
+      if (last) rings.push(last);
+    }
+    assert(rings.length >= 8, `${name}: ${rings.length} frames with a ring`);
+    assert.equal(last, null, `${name}: a ring is left at the end`);
+    const middle = rings[Math.floor(rings.length / 2)];
+    // The software encoder, used for odd sizes, moves the whole picture by a pixel.
+    assert(Math.abs((middle.x0 + middle.x1 + 1) / 2 - at[0]) <= 2 && Math.abs((middle.y0 + middle.y1 + 1) / 2 - at[1]) <= 2, `${name}: ${JSON.stringify(middle)}`);
+    assert(middle.x1 - middle.x0 > rings[0].x1 - rings[0].x0 + 6, `${name}: the ring grows`);
+    assert(rings.at(-1).red < rings[1].red - 40, `${name}: the ring fades`);
+  }
+  console.log('PASS click rings: position, growth and fade; no copied frames with the option off');
+}
+
 async function resetHotkeys() {
   const registered = new Set();
   const { register, unregister } = globalShortcut;
@@ -646,7 +715,7 @@ app.whenReady().then(async () => {
   console.log('PASS video editor playback and byte-range seek response');
   await removeParts(videoWin, clip);
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, translationTargets, resetHotkeys, updateCheck, delayedCountdown]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, clickRings, translationTargets, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

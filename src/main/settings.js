@@ -122,6 +122,7 @@ function baseDefaults() {
       systemAudio: false,
       systemVolume: 1,
       showCursor: true,
+      highlightClicks: false,
       countdown: 3, // seconds, 0 = off
       saveFolder: path.join(app.getPath(isMac ? 'videos' : 'videos'), 'Kadr'),
       fileNameTemplate: FILE_NAMES.en.recording,

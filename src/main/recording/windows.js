@@ -7,7 +7,7 @@ const { app, screen } = require('electron');
 const ctx = require('../context');
 
 const KIND = 'recorder';
-const PANEL_SIZE = { width: 640, height: 596 };
+const PANEL_SIZE = { width: 640, height: 628 };
 // Control bar window: the pill (PILL_H incl. shadow margin) sits at the bottom; the
 // transparent space above it is click-through and only hosts tooltips.
 const BAR_SIZE = { width: 340, height: 104 };
@@ -123,6 +123,13 @@ function controlsBounds({ display, region }) {
   return at(clampX(wa.x + (wa.width - W) / 2), wa.y + wa.height - PILL_H - 16);
 }
 
+// Is this global point on the pill of the control bar?
+function overControls(win, { x, y }) {
+  if (!win || win.isDestroyed() || !win.isVisible()) return false;
+  const b = win.getBounds();
+  return x >= b.x && x < b.x + b.width && y >= b.y + b.height - PILL_H && y < b.y + b.height;
+}
+
 function createControls(params, bounds) {
   const win = ctx.createWindow(KIND, {
     page: 'recorder/controls',
@@ -221,6 +228,7 @@ module.exports = {
   createCountdown,
   createControls,
   controlsBounds,
+  overControls,
   createFrame,
   createEditor,
   createRegionStub,
