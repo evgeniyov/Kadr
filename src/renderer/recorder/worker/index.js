@@ -2,6 +2,7 @@
 // crops/normalises frames, mixes audio with WebAudio and streams MediaRecorder
 // chunks to the main process. Driven by 'recorder:cmd' messages from main.
 import { initPage, kadr } from '../../../shared/ui.js';
+import { canBlend, clickPoint, clickRings, copyWithRings, drawRing, fitRect } from '../shared/clicks.mjs';
 import { audioBitrate, even, extForMime, h264Level, mimeCandidates, recordingSize, videoBitrate } from '../shared/encoding.mjs';
 
 const { params: P } = await initPage();
@@ -83,6 +84,7 @@ function testTrack() {
     writer.close().catch(() => {});
   };
   cleanups.push(end);
+  if (P.testStillAfterMs) setTimeout(() => clearInterval(timer), P.testStillAfterMs); // a static screen delivers no frames
   if (P.testEndAfterMs) setTimeout(end, P.testEndAfterMs); // simulate the window/display going away
   return gen;
 }
@@ -90,13 +92,15 @@ function testTrack() {
 // ---- Frame pipeline ----------------------------------------------------------
 // Frames go processor → transform → generator until paused. The transform crops to the
 // region (even, aligned physical pixels) and keeps the output size constant: if the
-// source changes size mid-recording it is letterboxed into the first size.
+// source changes size mid-recording it is letterboxed into the first size. Click rings are
+// drawn here too, which copies the pixels; other frames of the right size pass as they are.
 
 function frameTransform() {
   let output = null;
   let canvas = null;
   let g = null;
-  return (frame) => {
+  let geometry = null; // of the newest frame, places clicks
+  const transform = (frame, { timestamp, rings } = { timestamp: frame.timestamp, rings: [] }) => {
     const vr = frame.visibleRect;
     if (!vr?.width || !vr?.height) return null;
     let r = vr;
@@ -113,28 +117,39 @@ function frameTransform() {
     output ??= recordingSize(w, h, P.resolution, P.fps);
     const { width: outW, height: outH } = output;
 
+    const source = { x: x - vr.x, y: y - vr.y, width: w, height: h };
+    const dest = fitRect(w, h, outW, outH);
+    geometry = { frame: { width: vr.width, height: vr.height }, source, dest };
+
     if (w === outW && h === outH) {
+      const rect = { x, y, width: w, height: h };
       const whole = x === vr.x && y === vr.y && w === vr.width && h === vr.height;
-      return whole ? new VideoFrame(frame) : new VideoFrame(frame, { visibleRect: { x, y, width: w, height: h } });
+      const pass = () => (whole ? new VideoFrame(frame) : new VideoFrame(frame, { visibleRect: rect }));
+      // MediaRecorder reads the time of a captured frame from its metadata, so a frame that
+      // is shown again needs a copy without them.
+      if (!rings.length && timestamp === frame.timestamp) return pass();
+      if (canBlend(frame)) {
+        return copyWithRings(frame, rect, rings, timestamp).catch((e) => {
+          console.warn('[worker] click ring', e.message);
+          return pass(); // a missing ring must not end the recording
+        });
+      }
     }
     if (!canvas) {
       canvas = new OffscreenCanvas(outW, outH);
       g = canvas.getContext('2d', { alpha: false });
     }
-    const k = Math.min(outW / w, outH / h);
-    const dw = Math.round(w * k);
-    const dh = Math.round(h * k);
-    // Rounding to even dimensions can leave a one-pixel gap. Letterbox only
-    // when the source has actually changed aspect ratio.
-    if (outW - dw <= 1 && outH - dh <= 1) {
-      g.drawImage(frame, x - vr.x, y - vr.y, w, h, 0, 0, outW, outH);
-    } else {
+    if (dest.width < outW || dest.height < outH) {
       g.fillStyle = '#000';
       g.fillRect(0, 0, outW, outH);
-      g.drawImage(frame, x - vr.x, y - vr.y, w, h, Math.round((outW - dw) / 2), Math.round((outH - dh) / 2), dw, dh);
     }
-    return new VideoFrame(canvas, { timestamp: frame.timestamp });
+    g.drawImage(frame, source.x, source.y, w, h, dest.x, dest.y, dest.width, dest.height);
+    for (const ring of rings) drawRing(g, ring, output);
+    return new VideoFrame(canvas, { timestamp });
   };
+  // A window can move and resize, so its click brings the bounds along.
+  transform.place = (click) => geometry && clickPoint(click, { ...geometry, area: P.mode === 'window' ? click.window : P.display });
+  return transform;
 }
 
 function framePipeline(source) {
@@ -142,34 +157,52 @@ function framePipeline(source) {
   const generator = new MediaStreamTrackGenerator({ kind: 'video' });
   const writer = generator.writable.getWriter();
   const transform = frameTransform();
+  const rings = P.highlightClicks ? clickRings({ fps: P.fps, redraw }) : null;
   let closed = false;
+  let busy = false; // a source frame is on its way through
   let firstSize;
   const first = new Promise((r) => (firstSize = r));
+
+  async function write(out) {
+    if (!out) return;
+    firstSize({ width: out.displayWidth, height: out.displayHeight });
+    try {
+      await writer.write(out); // the generator's sink closes the frame
+    } catch (e) {
+      out.close();
+      throw e;
+    }
+  }
+
+  let redrawing = null; // one at a time, and never beside a source frame
+  function redraw(frame, timestamp) {
+    if (redrawing || busy || recorder?.state === 'paused') return;
+    redrawing = (async () => write(await transform(frame, rings.at(timestamp))))()
+      .catch((e) => console.warn('[worker] click ring', e.message))
+      .finally(() => (redrawing = null));
+  }
 
   (async () => {
     let reason = 'source ended';
     try {
       for (;;) {
+        busy = false;
         const { value: frame, done } = await reader.read();
         if (done || closed) {
           frame?.close();
           break;
         }
+        busy = true;
+        await redrawing;
         let out = null;
         try {
+          rings?.hold(frame);
           if (recorder?.state === 'paused') continue;
-          out = transform(frame);
+          out = await transform(frame, rings?.at(frame.timestamp));
         } finally {
-          frame.close(); // the output frame holds its own reference
+          if (!rings) frame.close(); // the output frame holds its own reference
         }
-        if (!out) continue;
-        firstSize({ width: out.displayWidth, height: out.displayHeight });
-        try {
-          await writer.write(out); // the generator's sink closes the frame
-        } catch (e) {
-          out.close();
-          throw e;
-        }
+        await write(out);
       }
     } catch (e) {
       reason = e?.message || String(e);
@@ -180,8 +213,13 @@ function framePipeline(source) {
   return {
     track: generator,
     first,
+    click(click) {
+      const point = rings && recorder?.state === 'recording' && transform.place(click);
+      if (point) rings.add(point);
+    },
     stop() {
       closed = true;
+      rings?.stop();
       reader.cancel().catch(() => {});
       writer.close().catch(() => {});
       generator.stop();
@@ -453,7 +491,7 @@ function teardown() {
   mixer?.close();
 }
 
-kadr.on('recorder:cmd', ({ cmd, muted }) => {
+kadr.on('recorder:cmd', ({ cmd, muted, click }) => {
   try {
     if (cmd === 'start') start();
     else if (cmd === 'pause' && recorder?.state === 'recording') {
@@ -467,6 +505,7 @@ kadr.on('recorder:cmd', ({ cmd, muted }) => {
       if (micMeter) levelTimer = setInterval(() => report('level', { level: micMeter() }), 125);
       report('resumed');
     } else if (cmd === 'mute') mixer?.setGain('mic', muted ? 0 : (P.mic.volume ?? 1));
+    else if (cmd === 'click') pipeline?.click(click);
     else if (cmd === 'stop') stop();
   } catch (e) {
     report('error', { code: 'encoder', message: e.message });
