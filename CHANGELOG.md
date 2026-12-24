@@ -4,6 +4,7 @@
 
 - Remove parts from the middle of a video in the editor. Press X at the start and at the end of a part, drag its edges on the timeline, or restore it. Undo and redo work for trims and removed parts.
 - When only the audio of a video does not fit the chosen format, export copies the picture and encodes just the audio.
+- Edited screenshots stay editable in the library. Open one again to move or change its annotations and to change or remove the backdrop. Areas you pixelate, blur, or erase become part of the image and cannot be uncovered.
 - Undo a deletion in the library with the Undo button or Cmd/Ctrl+Z.
 - New screen recordings appear in the library with a preview and duration. Filter the library by screenshots or recordings.
 - On macOS, text recognition reads every language that Apple Vision supports, including Chinese, Japanese, Korean, Arabic, and Thai. Translate into any language that Apple Translation offers on your Mac. On Windows, choose from 20 languages for the online translator.

@@ -57,7 +57,7 @@ no bundler, framework, or TypeScript. The interface supports Russian and English
 
 | Path | Owner |
 |---|---|
-| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates,log}.js` | core |
+| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,library-layers,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates,log}.js` | core |
 | `src/renderer/{overlay,preview,pin,library,settings,scroller}/` | core |
 | `src/shared/*`, `src/shared/i18n/core.mjs` | core |
 | `src/main/editor.js`, `src/renderer/editor/`, `src/shared/i18n/editor.mjs` | editor |
@@ -118,7 +118,8 @@ The core module implements these calls for all modules.
   detects every language it supports, and Tesseract.js with Russian and English elsewhere. QR detection uses Vision or jsQR.
 - `native:remove-bg({ data })` returns PNG bytes or throws `unsupported` if it is unavailable.
 - `native:capabilities` returns booleans in `{ ocr, removeBackground, systemAudio, scrollInject, windowList }`.
-- `library:update-image({ id, data, baseVersion })` returns `{ id, version } | null`.
+- `library:update-image({ id, data, baseVersion, layers })` returns `{ id, version } | null`.
+  `layers` is what keeps the image editable, or null. See "Editable library images".
   It replaces the image if the base version matches. Otherwise it creates a new library item
   and notifies the user. The result identifies the item and version to use for the next save.
 - `library:list({ query, kind })` takes `all`, `screenshots`, or `recordings` as `kind`.
@@ -135,7 +136,8 @@ The core module implements these calls for all modules.
 `src/main/editor.js` exports `{ register(), openEditor(opts) }`. The renderer lives in
 `src/renderer/editor/`.
 
-`openEditor({ imagePath, scale = 1, meta = {}, options = {} })` opens a new editor window.
+`openEditor({ imagePath, scale = 1, meta = {}, options = {}, layers = null, backdrop = null })`
+opens a new editor window.
 
 - Pass an absolute PNG path inside `userData` as `imagePath`. Load it in the renderer with
   `ctx.dataUrl(imagePath)`.
@@ -146,6 +148,9 @@ The core module implements these calls for all modules.
   as `meta`. A new capture starts at library version 0.
 - Pass `{ backdrop?: boolean /* auto-enable backdrop (window with background) */, tool?: string }`
   as `options`.
+- The library passes `layers` to restore an edited image, with `imagePath` as the fallback if
+  they fail to load. `backdrop` replaces the default backdrop from settings. Changes to such a
+  backdrop stay with the image and do not become the default.
 - The editor centers and focuses the window and sizes it to fit the image, with a minimum
   of 720×480 and a maximum of 90% of the work area. On macOS it uses
   `titleBarStyle: 'hiddenInset'`. Users can open multiple editors at once.
@@ -328,6 +333,44 @@ shutdown()
   labelled source tracks.
 - Require explicit preparation of translation languages. After preparation succeeds, retry the
   native in-image translation request once. Skip the interface check that prevents overlapping requests and reuse the text recognition result. Check the generation of settings responses and refresh model availability on focus.
+
+## Editable library images
+
+`<id>.png` is always the flat result. Copy, drag, pin, the thumbnail, text recognition, and older
+Kadr versions use only that file. An edited image with annotations or a backdrop also gets the
+folder `<id>.layers/`, written by `src/main/library-layers.js` from what
+`src/renderer/editor/layers.js` encodes:
+
+- `base.png` is the image without its objects and backdrop. `asset-<n>.png` are pasted images.
+  `backdrop.png` holds the bytes of a custom backdrop picture in its original format.
+- `layers.json` has the `format`, the item `version` it belongs to, `scale`, `objects`, `backdrop`,
+  `counterOffset`, and the number of assets. Image objects refer to assets by index.
+- The index item has `layers`, the version that the folder belongs to. The folder counts only if
+  this mark and the version in the JSON both match the current item version. An older Kadr that
+  replaces the image moves the version on, which invalidates the folder.
+
+Rules:
+
+- Pixels under a conceal object must never reach the folder. Before encoding, the editor draws
+  everything up to the topmost conceal object into the base and drops those objects. This includes
+  image objects, spotlights, and the text of annotations. Text-only conceal without a current
+  recognition result covers its whole area, as in the renderer. `library-layers.js` rejects a
+  conceal object when writing and reading. Undo in the open editor keeps the original state.
+- The reopened image must look like the flat PNG. `counterOffset` keeps the numbers of counters
+  after baked ones. If the baked base with the backdrop drawn again differs from the flat image,
+  the backdrop becomes part of the base too. This happens when a blur touches the edge of the image,
+  an object under a conceal object reaches into the padding, a spotlight was baked, or auto-crop
+  finds another border.
+- Replace an image in this order: clear the mark and save the index, remove the old thumbnail and
+  folder, write the PNG and thumbnail, write the new folder, then save the index with the new mark.
+  A crash at any point leaves a flat image. A failed folder write does not fail Copy or Save.
+- Removing an item removes its folder. Startup removes folders without a matching item. A save that
+  forks a copy stores the layers with the copy.
+- Main validates `layers.json` before opening. Damaged or unknown data opens the flat PNG.
+- Do not put the default backdrop around an image that was edited before. Its PNG may have one.
+- Write no folder if no objects and no backdrop are left.
+- Encode layers after the clipboard write. When a copy also closes the editor, the window hides after
+  the clipboard write (`editor:hide`) and closes when the library has stored the image.
 
 ## Requirements from the 2026-11-09 audit
 
