@@ -12,6 +12,12 @@ const { isDeepStrictEqual } = require('util');
 const isMac = process.platform === 'darwin';
 const mod = isMac ? 'Command' : 'Control';
 
+// Default file names contain words, so they follow the interface language.
+const FILE_NAMES = {
+  en: { capture: 'Kadr {YYYY}-{MM}-{DD} at {HH}.{mm}.{ss}', recording: 'Kadr Recording {YYYY}-{MM}-{DD} at {HH}.{mm}.{ss}' },
+  ru: { capture: 'Kadr {YYYY}-{MM}-{DD} в {HH}.{mm}.{ss}', recording: 'Kadr Запись {YYYY}-{MM}-{DD} в {HH}.{mm}.{ss}' },
+};
+
 function baseDefaults() {
   return {
     language: 'system', // 'system' | 'ru' | 'en'
@@ -24,7 +30,7 @@ function baseDefaults() {
     copyAfterCapture: true,
     saveAfterCapture: false,
     saveFolder: path.join(app.getPath('pictures'), 'Kadr'),
-    fileNameTemplate: 'Kadr {YYYY}-{MM}-{DD} в {HH}.{mm}.{ss}',
+    fileNameTemplate: FILE_NAMES.en.capture, // see localizeFileNames
     imageFormat: 'png', // 'png' | 'jpg' | 'webp'
     jpgQuality: 90,
     downscaleRetina: false,
@@ -118,7 +124,7 @@ function baseDefaults() {
       showCursor: true,
       countdown: 3, // seconds, 0 = off
       saveFolder: path.join(app.getPath(isMac ? 'videos' : 'videos'), 'Kadr'),
-      fileNameTemplate: 'Kadr Запись {YYYY}-{MM}-{DD} в {HH}.{mm}.{ss}',
+      fileNameTemplate: FILE_NAMES.en.recording,
       lastMode: 'screen', // screen | window | region
       lastDisplayId: null,
       lastWindowName: '',
@@ -179,6 +185,19 @@ class Settings extends EventEmitter {
     deepMerge(this.data, patch);
     this._publishChange(patch);
     return this.data;
+  }
+
+  // Switches untouched file name templates to the interface language. A name the user has
+  // typed is never changed.
+  localizeFileNames(lang) {
+    const names = FILE_NAMES[lang] || FILE_NAMES.en;
+    this.defaults.fileNameTemplate = names.capture;
+    this.defaults.recording.fileNameTemplate = names.recording;
+    const outdated = (key, value) => value !== names[key] && Object.values(FILE_NAMES).some((n) => n[key] === value);
+    const patch = {};
+    if (outdated('capture', this.data.fileNameTemplate)) patch.fileNameTemplate = names.capture;
+    if (outdated('recording', this.data.recording.fileNameTemplate)) patch.recording = { fileNameTemplate: names.recording };
+    if (Object.keys(patch).length) this.set(patch);
   }
 
   _publishChange(patch) {

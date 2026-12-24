@@ -10,6 +10,7 @@
 - Choose the delay and the capture mode for a delayed screenshot. Escape cancels the countdown.
 - Pause or mute a recording with a global shortcut or a `kadr://` link.
 - Check for updates in Settings. The automatic daily check is off until you turn it on.
+- Default file names follow the interface language, so English names no longer contain Russian words. Names you typed yourself stay as they are.
 - Screenshots start faster and window and display recordings use less processor and graphics time on macOS. Kadr captures at the output size and no longer compresses the frozen screen to PNG.
 
 ## 1.0.18, 22 December 2026
