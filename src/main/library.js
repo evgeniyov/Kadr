@@ -10,6 +10,7 @@ const clip = require('./clip');
 const ffmpeg = require('./ffmpeg');
 const { VIDEO_EXT_SET } = require('./media-types');
 const ctx = require('./context');
+const layerFiles = require('./library-layers');
 const { toBuffer, startDrag } = require('./basics');
 
 const dir = ctx.paths.library;
@@ -49,7 +50,8 @@ function load() {
     if (it.video || it.deleted) continue;
     const thumb = path.join(dir, it.thumb);
     if (it.updating || !fs.existsSync(thumb)) {
-      if (it.updating) it.text = '';
+      // The new pixels may be in place already, with a backdrop of their own.
+      if (it.updating) Object.assign(it, { text: '', edited: true });
       // Interrupted redaction must never show an older thumbnail than its PNG.
       try {
         fs.rmSync(thumb, { force: true });
@@ -64,9 +66,10 @@ function load() {
   }
   // A crash can leave a completely valid but older index: pixels are committed
   // before the debounced index save. Look for orphans on every startup.
+  const names = fs.readdirSync(dir);
   {
     const known = new Set(items.map((it) => it.file));
-    for (const name of fs.readdirSync(dir)) {
+    for (const name of names) {
       if (!/^[a-z0-9-]+\.png$/i.test(name) || known.has(name)) continue;
       const file = path.join(dir, name);
       const st = fs.lstatSync(file);
@@ -81,11 +84,17 @@ function load() {
     }
     items.sort((a, b) => b.created - a.created);
   }
+  layerFiles.removeStrays(dir, names, new Set(items.filter(hasLayers).map((it) => it.id)));
 }
+
+// Layers belong to one version of the pixels. An older Kadr replaces the image, moves the
+// version on and leaves both the mark and the files behind.
+const hasLayers = (it) => it.layers === (it.version || 0);
 
 // A deletion that the previous run did not finish. Returns false if a file is still there.
 function finishDelete(it) {
   try {
+    layerFiles.removeSync(dir, it.id);
     for (const f of [it.file, it.thumb]) fs.rmSync(path.join(dir, f), { force: true });
     return true;
   } catch (e) {
@@ -150,6 +159,7 @@ function publicItem(it) {
 }
 
 async function removeFiles(it) {
+  await layerFiles.remove(dir, it.id);
   await Promise.all([it.file, it.thumb].map((f) => fs.promises.unlink(path.join(dir, f)).catch((e) => {
     if (e.code !== 'ENOENT') throw e;
   })));
@@ -290,7 +300,7 @@ function reserve(id) {
 function add(pngData, meta = {}, options = {}) {
   return trackOperation(addCapture(pngData, meta, options));
 }
-async function addCapture(pngData, meta = {}, { id = ctx.newId(), protectedId } = {}) {
+async function addCapture(pngData, meta = {}, { id = ctx.newId(), protectedId, edited, layers } = {}) {
   const png = toBuffer(pngData);
   const img = nativeImage.createFromBuffer(png);
   if (img.isEmpty()) throw new Error('invalid image');
@@ -308,9 +318,11 @@ async function addCapture(pngData, meta = {}, { id = ctx.newId(), protectedId } 
     windowTitle: meta.windowTitle || '',
     text: '',
     version: 0,
+    ...(edited && { edited }),
   };
   await writeFileAtomic(path.join(dir, it.file), png);
   await writeFileAtomic(path.join(dir, it.thumb), makeThumb(img));
+  await storeLayers(it, layers);
   items.unshift(it);
   await prune(protectedId);
   save();
@@ -410,10 +422,22 @@ async function withVideo(it, action) {
   return false;
 }
 
-function updateImage(id, pngData, baseVersion) {
-  return mutateItem(id, () => replaceImage(id, pngData, baseVersion));
+// The flat image is already safe here: a failure only costs the editable objects.
+async function storeLayers(it, layers) {
+  if (!layers) return;
+  try {
+    await layerFiles.write(dir, it.id, it.version, layers);
+    it.layers = it.version;
+  } catch (e) {
+    console.warn('[library] the image stays flat', e.message);
+    await layerFiles.remove(dir, it.id).catch(() => {});
+  }
 }
-async function replaceImage(id, pngData, baseVersion) {
+
+function updateImage(id, pngData, baseVersion, layers) {
+  return mutateItem(id, () => replaceImage(id, pngData, baseVersion, layers));
+}
+async function replaceImage(id, pngData, baseVersion, layers) {
   const it = items.find((x) => x.id === id);
   if (!it || it.video) return null;
   // Edits of an item that waits for its deletion are kept for Undo, but never fork a copy.
@@ -426,15 +450,19 @@ async function replaceImage(id, pngData, baseVersion) {
   it.version = (it.version || 0) + 1;
   it.text = '';
   it.updating = true;
+  delete it.layers;
   broadcast();
   try {
     await flush();
     // Remove the old thumbnail before committing redacted pixels. If the next
     // write fails, a missing preview is safer than revealing concealed content.
     await fs.promises.unlink(path.join(dir, it.thumb)).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+    // The same goes for the old layers: their base may show what is concealed now.
+    await layerFiles.remove(dir, id);
     await writeFileAtomic(path.join(dir, it.file), png);
     await writeFileAtomic(path.join(dir, it.thumb), makeThumb(img));
     Object.assign(it, { width, height, edited: true });
+    await storeLayers(it, layers);
     delete it.updating;
     await flush();
     broadcast();
@@ -443,12 +471,12 @@ async function replaceImage(id, pngData, baseVersion) {
   } finally { delete it.updating; }
 }
 
-async function saveEditedImage(e, { id, data, baseVersion }) {
+async function saveEditedImage(e, { id, data, baseVersion, layers }) {
   if (!Number.isSafeInteger(baseVersion) || baseVersion < 0) throw new Error('invalid base version');
-  const result = await updateImage(id, data, baseVersion);
+  const result = await updateImage(id, data, baseVersion, layers);
   if (!result?.conflict) return result;
   // Adding can prune items, so let the original item's queue finish first.
-  const copy = await add(data, result.item, { protectedId: id });
+  const copy = await add(data, result.item, { protectedId: id, edited: true, layers });
   ctx.notify(ctx.t('editor.libraryConflict.title'), ctx.t('editor.libraryConflict.detail'));
   return { id: copy.id, version: 0 };
 }
@@ -549,12 +577,16 @@ function register() {
   });
   // Replacement reserves the next version before writing pixels. Open after it finishes.
   // For recordings, open and reveal return false when the video is no longer there.
-  ctx.handle('library:open', (e, id) => mutateItem(id, () => {
+  ctx.handle('library:open', (e, id) => mutateItem(id, async () => {
     const it = byId(id);
     if (it.video) return withVideo(it, () => ctx.modules.recording?.openVideoEditor(it.video));
+    const layers = hasLayers(it) ? await layerFiles.read(dir, it.id, it.version || 0) : null;
     ctx.modules.editor?.openEditor({
       imagePath: path.join(dir, it.file),
       scale: it.scale,
+      layers,
+      // The default backdrop is for new captures: an edited image may already have one in it.
+      backdrop: it.edited ? layers?.backdrop || { enabled: false } : null,
       meta: {
         source: it.source, appName: it.appName, windowTitle: it.windowTitle,
         libraryId: it.id, libraryVersion: it.version || 0,

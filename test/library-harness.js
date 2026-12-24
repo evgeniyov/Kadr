@@ -24,7 +24,7 @@ function seed(dir, items) {
 }
 
 // Calling start() again on the same directory is a restart of the app.
-function start(dir, { limits = {}, enabled = true, ffmpeg, atomicOverrides = {}, failUnlink = () => false } = {}) {
+function start(dir, { limits = {}, enabled = true, ffmpeg, atomicOverrides = {}, failUnlink = () => false, layerOverrides } = {}) {
   const library = path.join(dir, 'library');
   const handlers = {}, listeners = {}, timers = [], opened = [], drags = [], revealed = [], posters = [], editors = [];
   const image = { isEmpty: () => false, getSize: () => ({ width: 10, height: 10 }), resize() { return this; }, toJPEG: () => Buffer.from('thumb') };
@@ -51,6 +51,7 @@ function start(dir, { limits = {}, enabled = true, ffmpeg, atomicOverrides = {},
     './basics': { toBuffer: (b) => b, startDrag: (_, options) => drags.push(options) },
     './ffmpeg': { run: ffmpeg || (async (args) => { posters.push(args); }) },
     './atomic-file': { ...atomic, ...atomicOverrides },
+    ...(layerOverrides && { './library-layers': { ...require('../src/main/library-layers'), ...layerOverrides } }),
     fs: { ...fs, promises: { ...fs.promises, unlink: async (f) => {
       if (failUnlink(f)) throw Object.assign(new Error('synthetic locked file'), { code: 'EPERM' });
       return fs.promises.unlink(f);
