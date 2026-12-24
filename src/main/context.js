@@ -33,6 +33,7 @@ const settings = new Settings();
 
 function applyLang() {
   i18n.setLang(i18n.resolveLang(settings.get('language'), app.getLocale()));
+  settings.localizeFileNames(i18n.getLang());
 }
 
 // ---- Window registry -------------------------------------------------------
