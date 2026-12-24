@@ -25,8 +25,9 @@ class RpcClient {
    * @param {number} [o.idleMs] close the helper after this long without requests (0 = never)
    * @param {() => boolean} [o.canIdle] may an idle helper be closed now?
    * @param {(cmd: string) => void} [o.onCall] sees every request
+   * @param {(m: {event: string}) => void} [o.onEvent] messages the helper sends on its own
    */
-  constructor({ name, spawn, onHello, onExit, canRecycle, defaultTimeout = 15000, idleMs = 0, canIdle, onCall }) {
+  constructor({ name, spawn, onHello, onExit, canRecycle, defaultTimeout = 15000, idleMs = 0, canIdle, onCall, onEvent }) {
     this.name = name;
     this.spawnFn = spawn;
     this.onHello = onHello;
@@ -45,6 +46,7 @@ class RpcClient {
     this.idleMs = idleMs;
     this.canIdle = canIdle || (() => true);
     this.onCall = onCall;
+    this.onEvent = onEvent;
     this.idleTimer = null;
   }
 
@@ -165,6 +167,7 @@ class RpcClient {
 
   onMessage(proc, m) {
     if (!m || typeof m !== 'object') return;
+    if (m.event) return void this.onEvent?.(m);
     const p = this.pending.get(m.id);
     if (!p || p.proc !== proc) return;
     this.pending.delete(m.id);

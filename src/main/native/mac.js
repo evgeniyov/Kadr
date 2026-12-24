@@ -69,6 +69,7 @@ function staticCapabilities() {
     barcodes: has,
     removeBackground: m14,
     systemAudio: has && major >= 13,
+    mouseClicks: has,
   };
 }
 
@@ -288,6 +289,8 @@ const audio = {
   stop: (client) => client.call('audioStop', {}, { timeout: TIMEOUTS.audioStop }),
 };
 
+const toClick = ({ x, y, window }) => ({ x, y, ...(window && { window }) });
+
 module.exports = {
   helperPath,
   staticCapabilities,
@@ -308,4 +311,5 @@ module.exports = {
   removeBackground,
   permissions,
   audio,
+  toClick,
 };

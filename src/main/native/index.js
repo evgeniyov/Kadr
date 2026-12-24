@@ -23,6 +23,7 @@ const FEATURES = [
   'barcodes',
   'removeBackground',
   'systemAudio',
+  'mouseClicks',
 ];
 const NONE = Object.fromEntries(FEATURES.map((k) => [k, false]));
 
@@ -46,13 +47,14 @@ let client = null;
 let reported = null; // capabilities from the helper's hello
 let initPromise = null;
 let audioActive = false;
+let onClick = null; // listener of the running recording
 let stopping = false;
 
 // macOS: the helper stays running, so a screenshot hotkey never waits for it to start (about
 // a quarter of a second, and the frame would be grabbed that much later). Light it is ~25 MB;
 // once it has done heavy work (Vision, translation, audio) it is restarted fresh when idle.
 const KEEP_WARM = process.platform === 'darwin';
-const LIGHT_CALLS = new Set(['hello', 'permissions', 'windows', 'captureDisplays', 'prepareCapture', 'captureWindow', 'scroll', 'requestScreenAccess']);
+const LIGHT_CALLS = new Set(['hello', 'permissions', 'windows', 'captureDisplays', 'prepareCapture', 'captureWindow', 'scroll', 'requestScreenAccess', 'clicksStart', 'clicksStop']);
 let heavy = false;
 
 function platformBackend() {
@@ -80,6 +82,7 @@ function getClient() {
         if (!LIGHT_CALLS.has(cmd)) heavy = true;
       },
       onExit: (info) => {
+        onClick = null; // the recording goes on without clicks
         if (audioActive && info.crashed) {
           audioActive = false;
           events.emit('audio-interrupted', info);
@@ -88,11 +91,14 @@ function getClient() {
         // Closed because idle after heavy work: start a fresh, light one.
         if (KEEP_WARM && !info.crashed && !stopping) setTimeout(() => !stopping && getClient()?.ensure().catch(() => {}), 1000).unref?.();
       },
-      // Never recycle a slow helper while it is recording system audio.
-      canRecycle: () => !audioActive,
+      onEvent: (m) => {
+        if (m.event === 'click') onClick?.(backend.toClick(m));
+      },
+      // Never recycle a slow helper while it is recording system audio or watching the mouse.
+      canRecycle: () => !audioActive && !onClick,
       // Free the helper's memory (Vision models can take hundreds of MB) when unused.
       idleMs: Number(process.env.KADR_HELPER_IDLE_MS) || 120000,
-      canIdle: () => !audioActive && (!KEEP_WARM || heavy),
+      canIdle: () => !audioActive && !onClick && (!KEEP_WARM || heavy),
     });
   }
   return client;
@@ -351,6 +357,32 @@ const systemAudio = {
   isActive: () => audioActive,
 };
 
+// ---- mouse clicks -----------------------------------------------------------------
+
+// Needs no permission: the helper polls the mouse buttons, it does not tap events.
+const mouseClicks = {
+  /**
+   * Calls listener({ x, y, window }) for every left or right mouse-down (global DIP).
+   * With windowId only clicks that land on that window's app count, and `window` is the
+   * bounds of the window at that moment. Ends with stop() or when the helper exits.
+   */
+  async start({ windowId = null } = {}, listener) {
+    const c = requireFeature('mouseClicks');
+    onClick = listener;
+    try {
+      await c.call('clicksStart', windowId ? { windowId } : {}, { timeout: 5000 });
+    } catch (e) {
+      if (onClick === listener) onClick = null;
+      throw e;
+    }
+  },
+  async stop() {
+    if (!onClick) return;
+    onClick = null;
+    if (client?.running) await client.call('clicksStop', {}, { timeout: 5000 });
+  },
+};
+
 /** Stops helpers. The mac helper finalises an in-progress audio file before exiting. */
 function shutdown() {
   stopping = true;
@@ -379,6 +411,7 @@ module.exports = {
   canTranslate,
   translation,
   systemAudio,
+  mouseClicks,
   shutdown,
   events,
 };

@@ -36,6 +36,7 @@ function staticCapabilities() {
     barcodes: false,
     removeBackground: false,
     systemAudio: false,
+    mouseClicks: k,
   };
 }
 
@@ -112,4 +113,10 @@ async function scroll(client, { x, y, deltaY, deltaX }) {
   return true;
 }
 
-module.exports = { staticCapabilities, createClient, windows, captureWindow, scroll, koffiAvailable };
+// A click event from the worker, in DIP.
+function toClick({ x, y, window }) {
+  const p = u.electron().screen.screenToDipPoint({ x, y });
+  return { x: p.x, y: p.y, ...(window && { window: toDipRect(window) }) };
+}
+
+module.exports = { staticCapabilities, createClient, windows, captureWindow, scroll, toClick, koffiAvailable };

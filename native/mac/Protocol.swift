@@ -3,6 +3,7 @@
 // Request  (stdin):  {"id":1,"cmd":"windows","args":{...}}
 // Response (stdout): {"id":1,"ok":true,"result":...}
 //                    {"id":1,"ok":false,"error":"message","code":"UNSUPPORTED"}
+// Event    (stdout): {"event":"click",...} without an id, see Clicks.swift
 
 import Foundation
 
