@@ -514,7 +514,8 @@ async function clickRings() {
       }
       if (last) rings.push(last);
     }
-    assert(rings.length >= 8, `${name}: ${rings.length} frames with a ring`);
+    // About 18 at full speed; a CI machine with a software encoder has drawn only 6.
+    assert(rings.length >= 4, `${name}: ${rings.length} frames with a ring`);
     assert.equal(last, null, `${name}: a ring is left at the end`);
     const middle = rings[Math.floor(rings.length / 2)];
     // The software encoder, used for odd sizes, moves the whole picture by a pixel.
