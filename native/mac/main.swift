@@ -86,6 +86,8 @@ enum Router {
         case "audioPause": return try Audio.pause()
         case "audioResume": return try Audio.resume()
         case "audioStop": return await Audio.stop()
+        case "clicksStart": return await Clicks.start(args)
+        case "clicksStop": return await Clicks.stop()
         default: throw HelperError("UNKNOWN_COMMAND", "unknown command '\(cmd)'")
         }
     }

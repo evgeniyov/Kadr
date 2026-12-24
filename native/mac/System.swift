@@ -22,6 +22,7 @@ func capabilities() -> [String: Any] {
         "barcodes": true,
         "removeBackground": mac14,
         "systemAudio": true, // SCStream audio: macOS 13+, which is our deployment target
+        "mouseClicks": true,
     ]
 }
 

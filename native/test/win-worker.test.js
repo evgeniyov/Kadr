@@ -144,3 +144,39 @@ test('crc32 matches the PNG reference value', () => {
   const data = Buffer.from('IEND');
   assert.equal(worker.crc32(data), 0xae426082);
 });
+
+test('clicks: edges and presses between polls, positions, windows of other apps', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const states = { [worker.W.VK_LBUTTON]: 0, [worker.W.VK_RBUTTON]: 0 };
+  let hit = 20n;
+  const api = {
+    GetAsyncKeyState: (key) => states[key],
+    GetCursorPos: (p) => Object.assign(p, { x: 300, y: 200 }) && 1,
+    WindowFromPoint: () => hit,
+    IsWindow: () => 1,
+    GetWindowThreadProcessId: (hwnd, out) => { out[0] = Number(hwnd) < 30 ? 1 : 2; },
+    DwmGetWindowAttribute: (hwnd, attribute, buf) => { [100, 50, 900, 650].forEach((v, i) => buf.writeInt32LE(v, i * 4)); return 0; },
+  };
+  const ops = worker.createOps(api);
+  const events = [];
+  const poll = (left, right = 0) => { states[1] = left; states[2] = right; t.mock.timers.tick(16); return events.splice(0); };
+  const DOWN = -0x8000;
+
+  ops.clicksStart({}, (e) => events.push(e));
+  assert.deepEqual(poll(0), []);
+  assert.deepEqual(poll(DOWN | 1), [{ event: 'click', x: 300, y: 200 }]);
+  assert.deepEqual(poll(DOWN), [], 'holding the button is one click');
+  assert.deepEqual(poll(0), []);
+  assert.equal(poll(1).length, 1, 'a press that was over before the poll');
+  assert.equal(poll(0, DOWN | 1).length, 1, 'right button');
+  poll(0);
+
+  ops.clicksStart({ windowId: 10 }, (e) => events.push(e));
+  assert.deepEqual(poll(DOWN | 1), [{ event: 'click', x: 300, y: 200, window: { x: 100, y: 50, width: 800, height: 600 } }]);
+  poll(0);
+  hit = 30n;
+  assert.deepEqual(poll(DOWN | 1), [], 'another app covers the window');
+  poll(0);
+  ops.clicksStop();
+  assert.deepEqual(poll(DOWN | 1), []);
+});

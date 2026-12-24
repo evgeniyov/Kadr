@@ -29,6 +29,8 @@ const W = {
   MOUSEEVENTF_WHEEL: 0x0800,
   MOUSEEVENTF_HWHEEL: 0x1000,
   WHEEL_DELTA: 120,
+  VK_LBUTTON: 0x01,
+  VK_RBUTTON: 0x02,
   PW_RENDERFULLCONTENT: 0x00000002,
   BI_RGB: 0,
   DIB_RGB_COLORS: 0,
@@ -50,6 +52,7 @@ const SKIP_CLASSES = new Set([
 const PX_PER_NOTCH = 100; // one wheel notch (120 units) scrolls roughly 100 px
 const MAX_NOTCHES = 50;
 const MAX_CAPTURE_PIXELS = 50e6;
+const CLICK_POLL_MS = 16;
 
 // ---- koffi declarations (no DLL is loaded here) --------------------------------
 
@@ -107,6 +110,9 @@ const PROTOTYPES = {
     'HWND __stdcall GetForegroundWindow()',
     'HWND __stdcall GetAncestor(HWND hwnd, uint32_t gaFlags)',
     'int __stdcall SetCursorPos(int X, int Y)',
+    'int __stdcall GetCursorPos(_Out_ POINT *lpPoint)',
+    'int16_t __stdcall GetAsyncKeyState(int vKey)',
+    'HWND __stdcall WindowFromPoint(POINT Point)',
     'uint32_t __stdcall SendInput(uint32_t cInputs, INPUT *pInputs, int cbSize)',
     'HANDLE __stdcall GetDC(HWND hWnd)',
     'int __stdcall ReleaseDC(HWND hWnd, HANDLE hDC)',
@@ -365,9 +371,7 @@ function createOps(api) {
     if (SKIP_CLASSES.has(className)) return null;
     const r = dwmRect(hwnd) || windowRect(hwnd);
     if (!r || r.right - r.left <= 0 || r.bottom - r.top <= 0) return null;
-    const pidOut = [0];
-    api.GetWindowThreadProcessId(hwnd, pidOut);
-    const pid = pidOut[0];
+    const pid = pidOf(hwnd);
     return {
       id: idOf(hwnd),
       pid,
@@ -399,9 +403,7 @@ function createOps(api) {
     if (fg) fg = api.GetAncestor(fg, W.GA_ROOT) || fg;
     let foregroundPid = null;
     if (fg) {
-      const out = [0];
-      api.GetWindowThreadProcessId(fg, out);
-      foregroundPid = out[0] || null;
+      foregroundPid = pidOf(fg) || null;
     }
     return { windows, foregroundId: fg ? idOf(fg) : null, foregroundPid };
   }
@@ -415,6 +417,47 @@ function createOps(api) {
     const inputs = wheelInputs(deltaY, deltaX);
     const sent = inputs.length ? api.SendInput(inputs.length, inputs, api.koffi.sizeof(api.T.INPUT)) : 0;
     return { sent, notches: wheelNotches(deltaY) };
+  }
+
+  function pidOf(hwnd) {
+    const out = [0];
+    api.GetWindowThreadProcessId(hwnd, out);
+    return out[0];
+  }
+
+  let clickTimer = null;
+
+  // Polls the buttons, so it needs neither a hook nor a message loop. The low bit of the
+  // state is set for a press that was over between two polls.
+  function clicksStart({ windowId = null }, emit) {
+    clicksStop();
+    const buttons = [W.VK_LBUTTON, W.VK_RBUTTON].map((key) => ({ key, down: api.GetAsyncKeyState(key) < 0 }));
+    clickTimer = setInterval(() => {
+      let clicked = false;
+      for (const b of buttons) {
+        const state = api.GetAsyncKeyState(b.key);
+        const down = state < 0;
+        if ((down && !b.down) || (!down && !b.down && state & 1)) clicked = true;
+        b.down = down;
+      }
+      const p = {};
+      if (!clicked || !api.GetCursorPos(p)) return;
+      const event = { event: 'click', x: p.x, y: p.y };
+      if (windowId !== null) {
+        // Skip clicks on other apps in front of the window; its menus are windows of their own.
+        const hwnd = handle(windowId);
+        const hit = api.WindowFromPoint(p);
+        const r = api.IsWindow(hwnd) && hit && pidOf(hit) === pidOf(hwnd) ? dwmRect(hwnd) || windowRect(hwnd) : null;
+        if (!r) return;
+        event.window = { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
+      }
+      emit(event);
+    }, CLICK_POLL_MS);
+  }
+
+  function clicksStop() {
+    clearInterval(clickTimer);
+    clickTimer = null;
   }
 
   function printWindow(hwnd, width, height) {
@@ -475,7 +518,7 @@ function createOps(api) {
     };
   }
 
-  return { listWindows, scroll, captureWindow };
+  return { listWindows, scroll, captureWindow, clicksStart, clicksStop };
 }
 
 // ---- worker entry ---------------------------------------------------------------
@@ -511,6 +554,7 @@ function startWorker(port) {
         barcodes: false,
         removeBackground: false,
         systemAudio: false,
+        mouseClicks: !!ops,
       },
     }),
     // Round-trips a tiny PNG through the same encoder and transport as captureWindow.
@@ -521,6 +565,8 @@ function startWorker(port) {
     windows: () => ops.listWindows(),
     scroll: (args) => ops.scroll(args),
     captureWindow: (args) => ops.captureWindow(args),
+    clicksStart: (args) => ops.clicksStart(args, (event) => port.postMessage(event)),
+    clicksStop: () => ops.clicksStop(),
   };
 
   port.on('message', (event) => {
@@ -555,6 +601,7 @@ module.exports = {
   PROTOTYPES,
   OPTIONAL_PROTOTYPES,
   declareTypes,
+  createOps,
   functionName,
   wheelNotches,
   wheelInputs,

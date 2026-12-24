@@ -29,7 +29,7 @@ test.after(() => {
 
 test('capabilities are known before init', { skip }, () => {
   const caps = native.capabilities();
-  for (const k of ['windowList', 'captureWindow', 'captureDisplays', 'scroll', 'ocr', 'barcodes', 'removeBackground', 'systemAudio']) {
+  for (const k of ['windowList', 'captureWindow', 'captureDisplays', 'scroll', 'ocr', 'barcodes', 'removeBackground', 'systemAudio', 'mouseClicks']) {
     assert.equal(typeof caps[k], 'boolean', k);
   }
   assert.equal(caps.ocr, true, 'helper binary present (run native/mac/build.sh)');
@@ -184,6 +184,16 @@ test('systemAudio start/pause/resume/stop', { skip }, async (t) => {
   assert.ok(r.durationMs > 1800 && r.durationMs < 3300, `durationMs=${r.durationMs}`);
   assert.ok(fs.statSync(out).size > 500);
   assert.equal(await native.systemAudio.stop(), null, 'stop when idle -> null');
+});
+
+// Whether real clicks arrive depends on somebody clicking, so this only starts and stops.
+test('mouseClicks start and stop, with and without a window', { skip }, async () => {
+  const [win] = await native.listWindows();
+  for (const target of [{}, ...(win ? [{ windowId: win.id }] : [])]) {
+    await native.mouseClicks.start(target, () => {});
+    await native.mouseClicks.stop();
+  }
+  assert.deepEqual(await native.permissions(), perms, 'the helper still answers');
 });
 
 test('without Screen Recording permission capture/audio reject NO_ACCESS (simulated, no prompt)', { skip }, async (t) => {
