@@ -229,6 +229,19 @@ The core tray and hotkey modules call these functions and listen to `events`.
   Use even widths and heights. Mix audio with WebAudio. Use `MediaRecorder` with
   `video/mp4;codecs=avc1.640028,mp4a.40.2` when available and WebM otherwise. Stream chunks to the
   main process and append them to a temporary file so the app never holds the whole video in memory.
+- `settings.recording.highlightClicks` (off by default) draws a short ring around each click.
+  The native helper reports mouse-downs through `native.mouseClicks` only while recording.
+  `recording.js` drops clicks while paused or on the control bar and sends the rest to the worker.
+  If the helper crashes, the recording continues without rings.
+  - `shared/clicks.mjs` holds the mapping from a global click to output pixels, the ring style and
+    the ring timing. The rings are drawn into the frames, because a window recording does not
+    include an overlay window.
+  - Frames without a ring keep the path above. A ring is blended into a copy of the frame in the
+    same pixel format and color space. Drawing it through a canvas changes the color space of the
+    video, and `MediaRecorder` stops with an error when H.264 parameters change. Recordings that
+    the worker already scales go through a canvas from start to end, so there the ring is drawn on it.
+  - A static screen delivers no frames. With the option on, the worker keeps the newest source
+    frame and shows it again at the recording frame rate until the ring has faded.
 - After recording stops, use FFmpeg to make a seekable file with `+faststart` and mix in macOS system audio.
   Save to `settings.recording.saveFolder` using `settings.recording.fileNameTemplate`.
   Open the result in the video editor at `recorder/editor`. The editor previews, trims, crops,
@@ -254,7 +267,7 @@ The module must load without throwing. Its macOS implementation lives in `native
 
 ```js
 init()                         // start helpers lazily; safe to call many times
-capabilities()                 // sync → { windowList, captureWindow, captureDisplays, scroll, ocr, barcodes, removeBackground, systemAudio }
+capabilities()                 // sync → { windowList, captureWindow, captureDisplays, scroll, ocr, barcodes, removeBackground, systemAudio, mouseClicks }
 listWindows({ allLayers = false } = {})
                                // → [{ id, pid, appName, title, bounds:{x,y,width,height}, layer }]
                                //   global DIP coords (same space as Electron `screen`), front-to-back,
@@ -268,6 +281,9 @@ ocr(png, { languages, fast })  // languages only set the priority (default ru, e
 barcodes(png)                  // → [{ text, symbology, box }]; throws 'unsupported'
 removeBackground(png)          // → Buffer (PNG with alpha); throws 'unsupported'
 systemAudio.start(outPath) / .pause() / .resume() / .stop() → { path, startedAt, durationMs } | null
+mouseClicks.start({ windowId }, onClick) / .stop()
+                               // onClick({ x, y, window }) for each left or right mouse-down, global DIP;
+                               //   with windowId only clicks on that window's app, plus its current bounds
 shutdown()
 ```
 
@@ -277,10 +293,13 @@ shutdown()
   and output. It uses CGWindowList, ScreenCaptureKit with `SCScreenshotManager` on macOS 14 and
   later and `SCStream` for audio, Vision for text and barcodes and
   `VNGenerateForegroundInstanceMaskRequest` on macOS 14 and later, and CGEvent for scrolling.
+  For mouse clicks it polls `CGEventSource` 60 times a second, which needs no permission.
+  A message with `event` and no `id` is not a reply. The helper is not recycled while it listens.
 - On Windows, an Electron `utilityProcess` runs `src/main/native/win-worker.js`. The worker uses
   prebuilt `koffi` as its foreign function interface to call Win32 APIs. It calls `EnumWindows`,
   `DwmGetWindowAttribute` for extended frame bounds, `GetWindowThreadProcessId`, and `SendInput`
-  for wheel events. It can also call `PrintWindow` to capture a covered window. The main process
+  for wheel events. It can also call `PrintWindow` to capture a covered window. It polls
+  `GetAsyncKeyState` for mouse clicks. The main process
   converts rectangles from physical pixels to device-independent pixels with
   `screen.screenToDipRect(null, rect)`. The app must keep running if the utility process crashes.
 
