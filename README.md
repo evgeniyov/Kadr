@@ -10,9 +10,9 @@ Kadr takes screenshots, annotates images, and records the screen on macOS and Wi
 
 - Capture a region, a window, or a whole display. Repeat the last region or take a scrolling screenshot. Kadr can highlight sections of a window as you select a region. The color picker copies a color in the format you choose.
 - Add arrows, shapes, text, numbered steps, highlights, blur, or pixelation. Crop the image, magnify an area, measure with a ruler, or use the selection tools. Remove the background or add a backdrop with a gradient, shadow, and rounded corners.
-- Recognize English and Russian text and read QR codes. On macOS 26 or later, download the languages you need to use the built-in translator. On Windows, Kadr can open an online translator after you confirm.
-- Save captures to the library and search by recognized text, app, or date. Pin images above other windows.
-- Record a display, window, or region with microphone and system audio. The video editor opens recordings and existing files. Trim by time or frame, crop, resize, and export as MP4, WebM, MOV, MKV, or GIF.
+- Recognize text and read QR codes. macOS recognizes many languages, and Windows recognizes English and Russian. On macOS 26 or later, download the languages you need to use the built-in translator. On Windows, Kadr can open an online translator after you confirm.
+- Save screenshots and recordings to the library. Search screenshots by recognized text, and find captures by app or date. Pin images above other windows.
+- Record a display, window, or region with microphone and system audio. The video editor opens recordings and existing files. Trim by time or frame, remove parts from the middle, crop, resize, and export as MP4, WebM, MOV, MKV, or GIF.
 
 ### Screenshot gallery
 

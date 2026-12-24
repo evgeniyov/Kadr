@@ -1,5 +1,17 @@
 # Kadr changelog
 
+## Unreleased
+
+- Remove parts from the middle of a video in the editor. Press X at the start and at the end of a part, drag its edges on the timeline, or restore it. Undo and redo work for trims and removed parts.
+- When only the audio of a video does not fit the chosen format, export copies the picture and encodes just the audio.
+- Undo a deletion in the library with the Undo button or Cmd/Ctrl+Z.
+- New screen recordings appear in the library with a preview and duration. Filter the library by screenshots or recordings.
+- On macOS, text recognition reads every language that Apple Vision supports, including Chinese, Japanese, Korean, Arabic, and Thai. Translate into any language that Apple Translation offers on your Mac. On Windows, choose from 20 languages for the online translator.
+- Choose the delay and the capture mode for a delayed screenshot. Escape cancels the countdown.
+- Pause or mute a recording with a global shortcut or a `kadr://` link.
+- Check for updates in Settings. The automatic daily check is off until you turn it on.
+- Screenshots start faster and window and display recordings use less processor and graphics time on macOS. Kadr captures at the output size and no longer compresses the frozen screen to PNG.
+
 ## 1.0.18, 22 December 2026
 
 - The Windows installer is now an EXE. It replaces the MSI, removes a Kadr version installed from the MSI, and keeps your settings and library.
