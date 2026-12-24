@@ -54,6 +54,14 @@ export function setSettings(patch) {
   return kadr.invoke('settings:set', patch);
 }
 
+// Language name in the UI language: 'de' → 'немецкий' / 'German'.
+export function languageName(code) {
+  if (!code) return '';
+  // Chinese is told apart by its script, not by a region.
+  const id = { zh: 'zh-Hans', 'zh-TW': 'zh-Hant' }[code] || code;
+  return new Intl.DisplayNames([getLang()], { type: 'language', languageDisplay: 'standard' }).of(id) || code;
+}
+
 // Translate elements: data-i18n (text), data-i18n-tip (tooltip),
 // data-i18n-title (title), data-i18n-placeholder (placeholder).
 export function applyI18n(root = document) {

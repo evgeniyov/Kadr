@@ -28,6 +28,12 @@ private func languageStatusName(_ from: String, _ to: String) async -> String {
     }
 }
 
+/// translationLanguages {} -> {languages: ["en", "pt-PT", "zh-TW", …]}
+func translationLanguages() async -> [String: Any] {
+    guard #available(macOS 15.0, *) else { return ["languages": [String]()] }
+    return ["languages": await LanguageAvailability().supportedLanguages.map(\.minimalIdentifier).sorted()]
+}
+
 /// translationStatus {from, to} -> {status: installed | supported | unsupported}
 func translationStatus(_ args: Args) async throws -> [String: Any] {
     ["status": await languageStatusName(try args.requireString("from"), try args.requireString("to"))]

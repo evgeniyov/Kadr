@@ -47,7 +47,7 @@ function baseDefaults() {
       auto: true, // auto-scroll; false = manual scrolling
       step: 0.6, // fraction of region height scrolled per step
     },
-    translateTo: 'ru', // target language for "Translate" (text already in it goes to English)
+    translateTo: 'ru', // target language code for "Translate", see translate.js (text already in it goes to English)
     colorFormat: 'hex', // hex | HEX | rgb | hsl | css-rgba | swiftui | uicolor | android | csharp | flutter
     library: {
       enabled: true,

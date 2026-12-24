@@ -1,5 +1,5 @@
 // Settings window: declarative schema → rows bound to settings keys.
-import { initPage, kadr, t, el, $, getSettings, setSettings, formatAccelerator, isMac, toast } from '../../shared/ui.js';
+import { initPage, kadr, t, el, $, getSettings, setSettings, formatAccelerator, isMac, toast, getLang, languageName } from '../../shared/ui.js';
 import { resolutionSelect } from '../recorder/shared/resolution-select.js';
 import { RECORDING_FORMATS, RECORDING_FPS, RECORDING_QUALITIES, enumerateMicrophones, formatMicrophoneOptions } from '../recorder/shared/options.mjs';
 
@@ -281,7 +281,13 @@ setInterval(async () => {
 
 // Translation of recognised text (macOS on-device models, downloaded once by the system).
 async function translateGroup() {
-  const status = await kadr.invoke('native:translation-status').catch(() => 'unsupported');
+  const [status, codes] = await Promise.all([
+    kadr.invoke('native:translation-status').catch(() => 'unsupported'),
+    kadr.invoke('native:translation-languages').catch(() => []),
+  ]);
+  const targets = [...new Set([...codes, 'ru', 'en', get('translateTo')])]
+    .map((code) => [code, languageName(code).replace(/^./u, (c) => c.toUpperCase())])
+    .sort((a, b) => a[1].localeCompare(b[1], getLang()));
   const langs =
     status === 'installed'
       ? el('span.perm.ok', el('i'), t('settings.translateReady'))
@@ -309,10 +315,8 @@ async function translateGroup() {
   return group('settings.group.translate', [
     row(
       'settings.translateTo',
-      select('translateTo', [
-        ['ru', t('settings.language.ru')],
-        ['en', t('settings.language.en')],
-      ])
+      select('translateTo', targets),
+      'settings.translateToHint'
     ),
     row('settings.translateLangs', langs, status === 'installed' ? 'settings.translateHint' : null),
   ]);
@@ -581,7 +585,7 @@ async function renderTab(id) {
 
 const { params } = await initPage({
   onSettings: (s, patch, { langChanged }) => {
-    if (langChanged) renderTab(currentTab);
+    if (langChanged || (patch?.translateTo && currentTab === 'capture')) renderTab(currentTab);
     else if (patch?.recording?.resolution !== undefined) {
       const field = $('#recording-resolution');
       if (field) field.value = String(s.recording.resolution);

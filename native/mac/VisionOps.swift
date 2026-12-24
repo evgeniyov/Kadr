@@ -44,8 +44,8 @@ func recognizeText(_ args: Args) throws -> [String: Any] {
         languages = resolveLanguages(requested, supported: supported)
         if !languages.isEmpty { request.recognitionLanguages = languages }
     }
-    // Explicit languages give the best results for mixed ru/en text; auto-detection is
-    // used when the caller did not ask for specific languages (or asks for it).
+    // With auto-detection the explicit languages only set the priority: ru/en text comes out
+    // the same, and other scripts (Chinese, Japanese, Arabic, …) are recognised too.
     request.automaticallyDetectsLanguage = args.bool("autoDetect") ?? languages.isEmpty
 
     let handler = VNImageRequestHandler(cgImage: image, options: [:])

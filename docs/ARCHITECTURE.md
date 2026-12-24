@@ -114,8 +114,8 @@ The core module implements these calls for all modules.
 - `pin:create({ data: pngBytes, scale, x?, y? })` pins an image above other windows.
 - `native:ocr({ data: pngBytes })` returns
   `{ text, lines: [{ text, box:{x,y,width,height} }], qr: [{ text, box }] }`.
-  Each box uses image pixels and a top-left origin. Text recognition uses Vision on macOS and
-  Tesseract.js elsewhere. QR detection uses Vision or jsQR.
+  Each box uses image pixels and a top-left origin. Text recognition uses Vision on macOS, which
+  detects every language it supports, and Tesseract.js with Russian and English elsewhere. QR detection uses Vision or jsQR.
 - `native:remove-bg({ data })` returns PNG bytes or throws `unsupported` if it is unavailable.
 - `native:capabilities` returns booleans in `{ ocr, removeBackground, systemAudio, scrollInject, windowList }`.
 - `library:update-image({ id, data, baseVersion })` returns `{ id, version } | null`.
@@ -259,7 +259,7 @@ activeWindow()                 // → WindowInfo | null (frontmost window not ow
 captureWindow(id, { shadow })  // → { png: Buffer, scale } | null  (window image incl. alpha/shadow)
 captureDisplays({ cursor })    // → [{ displayId, path, pixelWidth, pixelHeight }] | null
 scroll({ x, y, deltaY })       // post a scroll-wheel event at global DIP point; deltaY>0 scrolls down
-ocr(png, { languages, fast })  // → { lines: [{ text, box:{x,y,width,height}, confidence }] } (image px); throws 'unsupported'
+ocr(png, { languages, fast })  // languages only set the priority (default ru, en), any supported one is detected → { lines: [{ text, box:{x,y,width,height}, confidence }] } (image px); throws 'unsupported'
 barcodes(png)                  // → [{ text, symbology, box }]; throws 'unsupported'
 removeBackground(png)          // → Buffer (PNG with alpha); throws 'unsupported'
 systemAudio.start(outPath) / .pause() / .resume() / .stop() → { path, startedAt, durationMs } | null

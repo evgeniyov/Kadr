@@ -16,6 +16,7 @@
       "library:clear",
       "native:capabilities",
       "native:prepare-translation",
+      "native:translation-languages",
       "native:translation-status",
       "settings:get",
       "settings:reset",

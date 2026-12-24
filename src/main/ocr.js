@@ -96,7 +96,7 @@ async function recognize(pngData) {
   let engine = 'tesseract';
   if (caps.ocr && Date.now() >= nativeOcrRetryAt) {
     try {
-      const res = await native.ocr(png, { languages: ['ru-RU', 'en-US'] });
+      const res = await native.ocr(png);
       lines = res.lines || [];
       engine = 'vision';
     } catch (e) {

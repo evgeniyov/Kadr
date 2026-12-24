@@ -474,7 +474,7 @@ async function runOcrQueue() {
     if (!it || it.updating || it.deleted || (it.version || 0) !== version) continue;
     try {
       const png = await fs.promises.readFile(path.join(dir, it.file));
-      const res = await ctx.modules.native.ocr(png, { languages: ['ru-RU', 'en-US'], fast: true });
+      const res = await ctx.modules.native.ocr(png, { fast: true });
       if (!items.includes(it) || it.updating || (it.version || 0) !== version) continue;
       const text = (res.lines || []).map((l) => l.text).join('\n').slice(0, 20000);
       if (text === (it.text || '')) continue;

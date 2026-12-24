@@ -73,6 +73,20 @@ test('ocr: Russian + English lines with pixel boxes', { skip }, async () => {
   assert.ok(r2.lines.some((l) => l.text.startsWith('Съешь')));
 });
 
+test('ocr: other languages are detected next to Russian and English', { skip }, async () => {
+  const r = await native.ocr(fs.readFileSync(path.join(fixtures, 'ocr-languages.png')));
+  const texts = r.lines.map((l) => l.text);
+  for (const line of ['Не удалось сохранить файл', 'Open Settings and try again', 'Щоденні новини України', 'Einstellungen für Größe', '应用程序设置和键盘快捷键', 'ファイルを保存できませんでした']) {
+    assert.ok(texts.includes(line), `${line}: ${texts.join(' | ')}`);
+  }
+});
+
+test('translation languages come from the system', { skip }, async (t) => {
+  if (!native.canTranslate()) return t.skip('needs macOS 26');
+  const codes = await native.translation.languages();
+  for (const code of ['ru', 'en', 'de', 'ja']) assert.ok(codes.includes(code), codes.join(' '));
+});
+
 test('barcodes: QR payload and box', { skip }, async () => {
   const codes = await native.barcodes(fs.readFileSync(path.join(fixtures, 'ocr-ru-en-qr.png')));
   assert.equal(codes.length, 1);

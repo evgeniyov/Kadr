@@ -218,6 +218,28 @@ async function libraryRecordings(clip) {
   console.log('PASS recording in the library: poster, filter, undo, open, missing file');
 }
 
+async function translationTargets() {
+  ctx.modules.translate = require('../../src/main/translate');
+  ctx.modules.translate.register();
+  ctx.modules.native = { canTranslate: () => true, translation: { languages: async () => ['en', 'ru', 'uk', 'zh', 'zh-TW'], status: async () => 'installed' } };
+  const select = "[...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'uk'))";
+  const settings = ctx.createWindow('settings', { show: false, params: { tab: 'capture' } });
+  try {
+    await until(settings, `!!(${select})`);
+    assert.equal(await settings.webContents.executeJavaScript(`${select}.value`), 'ru');
+    const names = await settings.webContents.executeJavaScript(`[...${select}.options].map((o) => o.textContent)`);
+    assert.equal(new Set(names).size, 5);
+    await settings.webContents.executeJavaScript(`{ const s = ${select}; s.value = 'uk'; s.dispatchEvent(new Event('change')); }`);
+    for (let i = 0; i < 50 && ctx.settings.get('translateTo') !== 'uk'; i++) await wait(50);
+    assert.equal(ctx.settings.get('translateTo'), 'uk');
+    await until(settings, `${select}?.value === 'uk'`);
+  } finally {
+    settings.destroy();
+    delete ctx.modules.native;
+  }
+  console.log('PASS translation target is picked from the languages of the system');
+}
+
 async function recordingResolution() {
   const recorder = ctx.modules.recording;
   Object.assign(recorder._dev.options, {
@@ -459,7 +481,7 @@ app.whenReady().then(async () => {
   console.log('PASS video editor playback and byte-range seek response');
   await removeParts(videoWin, clip);
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, resetHotkeys, updateCheck, delayedCountdown]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, translationTargets, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

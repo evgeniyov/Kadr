@@ -228,7 +228,7 @@ function warmUpOcr(native) {
     const img = nativeImage.createFromDataURL(
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP8z4AATEhsPBwAM9EBBzDn4UwAAAAASUVORK5CYII='
     );
-    native.ocr(img.resize({ width: 64 }).toPNG(), { languages: ['ru-RU', 'en-US'] }).catch(() => {});
+    native.ocr(img.resize({ width: 64 }).toPNG()).catch(() => {});
   }, 8000);
 }
 

@@ -4,10 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const flow = require('../src/shared/text-flow.mjs');
 const source = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8').replace(/^import .*;\s*$/gm, '').replace(/^export /gm, '');
 function imageHarness(responses) {
   const objects = [], notices = []; let ocrCalls = 0, calls = 0;
-  const context = { console, Float32Array, t: (key) => key, toast: (msg) => notices.push(msg), measure: (text, size) => text.length * size * .5, LINE_HEIGHT: 1.2, dominantBorderColor: () => '#ffffff', kadr: { invoke: async (channel) => { assert.equal(channel, 'native:translate-list'); return responses[Math.min(calls++, responses.length - 1)]; } } };
+  const context = { console, Float32Array, ...flow, languageName: (code) => code, t: (key) => key, toast: (msg) => notices.push(msg), measure: (text, size) => text.length * size * .5, LINE_HEIGHT: 1.2, dominantBorderColor: () => '#ffffff', kadr: { invoke: async (channel) => { assert.equal(channel, 'native:translate-list'); return responses[Math.min(calls++, responses.length - 1)]; } } };
   const api = vm.runInNewContext(source('src/renderer/editor/translate-image.js') + ';({ translateImage, parseColor });', context);
   const app = { ocrRegion: async () => { ocrCalls++; return { rect: { x: 0, y: 0 }, lines: [{ text: 'Hello world.', box: { x: 20, y: 20, width: 180, height: 30 } }] }; }, doc: { base: { width: 500, height: 200, getContext: () => ({ getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }) }) }, scale: 1, add: (o) => objects.push(o), changed() {} }, newObject: (type, x, y, props) => ({ type, x, y, ...props }), select() {}, commit() {} };
   return { api, app, objects, notices, stats: () => ({ ocrCalls, calls }) };

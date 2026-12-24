@@ -63,6 +63,7 @@ enum Router {
         case "permissions": return permissions()
         case "requestScreenAccess": return requestScreenAccess()
         case "detectLanguage": return try detectLanguage(args)
+        case "translationLanguages": return await translationLanguages()
         case "translationStatus": return try await translationStatus(args)
         case "translate": return try await translate(args)
         case "windows": return await listWindows(args)

@@ -47,6 +47,7 @@ const CHANNELS = {
     "native:remove-bg",
     "native:translate",
     "native:translate-list",
+    "native:translation-languages",
     "native:translation-status",
     "native:web-translate",
     "overlay:cancel",

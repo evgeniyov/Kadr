@@ -208,6 +208,10 @@ async function detectLanguage(client, text) {
   return client.call('detectLanguage', { text }, { timeout: 10000 });
 }
 
+async function translationLanguages(client) {
+  return (await client.call('translationLanguages', {}, { timeout: 15000 })).languages;
+}
+
 async function translationStatus(client, from, to) {
   return (await client.call('translationStatus', { from, to }, { timeout: 15000 })).status;
 }
@@ -243,7 +247,7 @@ async function scroll(client, { x, y, deltaY, deltaX }) {
 async function ocr(client, image, { languages, fast }) {
   const { file, temp } = await u.materialize(image, 'ocr');
   try {
-    const args = { path: file, languages: u.normalizeLanguages(languages), fast: !!fast };
+    const args = { path: file, languages: u.normalizeLanguages(languages), autoDetect: true, fast: !!fast };
     const r = await client.call('ocr', args, { timeout: TIMEOUTS.ocr });
     return { lines: r.lines || [], width: r.width, height: r.height };
   } finally {
@@ -294,6 +298,7 @@ module.exports = {
   prepareCapture,
   requestScreenAccess,
   detectLanguage,
+  translationLanguages,
   translationStatus,
   translate,
   prepareTranslation,

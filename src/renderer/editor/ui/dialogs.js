@@ -1,5 +1,5 @@
 // OCR result popover and the image resize dialog.
-import { el, t, kadr, toast } from '../../../shared/ui.js';
+import { el, t, kadr, toast, languageName } from '../../../shared/ui.js';
 import { iconNode } from '../icons.js';
 import { openPopover, openDialog } from './popover.js';
 
@@ -110,7 +110,7 @@ async function runTranslation(text, box, btn) {
   out.value = res.text;
   out.addEventListener('keydown', (e) => e.stopPropagation());
   box.replaceChildren(
-    el('div.pop-title', t('editor.ocr.translation', { from: (res.from || '').toUpperCase(), to: (res.to || '').toUpperCase() })),
+    el('div.pop-title', t('editor.ocr.translation', { from: languageName(res.from), to: languageName(res.to) })),
     out,
     el('div.pop-row.end', el('button.btn.primary', { onclick: () => copyText(out.value) }, iconNode('copy'), t('editor.ocr.copyTranslation'))),
   );

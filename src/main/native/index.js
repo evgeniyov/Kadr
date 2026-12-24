@@ -244,8 +244,12 @@ async function scroll({ x, y, deltaY = 0, deltaX = 0 } = {}) {
 
 // ---- image analysis ---------------------------------------------------------------
 
+// Vision detects the language of each line and reads every script it supports; Russian and
+// English keep priority, which leaves their results the same as without detection.
+const OCR_LANGUAGES = ['ru-RU', 'en-US'];
+
 /** → { lines: [{ text, box:{x,y,width,height}, confidence }], width, height } (image px, top-left origin) */
-async function ocr(png, { languages, fast = false } = {}) {
+async function ocr(png, { languages = OCR_LANGUAGES, fast = false } = {}) {
   return backend.ocr(requireFeature('ocr'), png, { languages, fast });
 }
 
@@ -275,6 +279,11 @@ function canTranslate() {
 }
 
 const translation = {
+  /** → language codes this Mac can translate to ('ru', 'pt-PT', 'zh-TW', …). */
+  async languages() {
+    if (!canTranslate()) throw u.unsupported('translation');
+    return backend.translationLanguages(getClient());
+  },
   async detect(text) {
     if (!canTranslate()) throw u.unsupported('translation');
     return backend.detectLanguage(getClient(), text);

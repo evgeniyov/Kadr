@@ -31,6 +31,15 @@ let text = canvas(1100, 420) {
     NSGraphicsContext.current!.cgContext.draw(qrCG, in: CGRect(x: 30, y: 10, width: qrCG.width, height: qrCG.height))
 }
 save(text, "ocr-ru-en-qr.png")
+let languages = canvas(640, 300) {
+    NSColor.white.setFill()
+    NSRect(x: 0, y: 0, width: 640, height: 300).fill()
+    let lines = ["Не удалось сохранить файл", "Open Settings and try again", "Щоденні новини України", "Einstellungen für Größe", "应用程序设置和键盘快捷键", "ファイルを保存できませんでした"]
+    for (i, line) in lines.enumerated() {
+        (line as NSString).draw(at: NSPoint(x: 30, y: 245 - CGFloat(i) * 45), withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.black])
+    }
+}
+save(languages, "ocr-languages.png")
 // 2. subject on background
 let subj = canvas(480, 360) {
     let g = NSGradient(starting: NSColor(calibratedRed: 0.55, green: 0.75, blue: 0.9, alpha: 1), ending: NSColor(calibratedRed: 0.9, green: 0.9, blue: 0.75, alpha: 1))!

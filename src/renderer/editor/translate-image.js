@@ -2,7 +2,8 @@
 // text line, translate paragraph by paragraph, erase the original lines with the
 // surrounding background and write the translation in their place. Everything is added
 // as ordinary editor objects (smart-erase + text), so it stays editable and one ⌘Z undoes it.
-import { t, kadr, toast } from '../../shared/ui.js';
+import { t, kadr, toast, languageName } from '../../shared/ui.js';
+import { continues, join, breakable } from '../../shared/text-flow.mjs';
 import { measure, LINE_HEIGHT } from './objects/text.js';
 import { dominantBorderColor } from './objects/effects.js';
 
@@ -10,7 +11,7 @@ const sameLine = (a, b) => Math.abs(a.h - b.h) / Math.max(a.h, b.h) < 0.35;
 
 // Group OCR lines into paragraph segments: a line continues the previous one when it sits
 // right below it (similar height, left-aligned or overlapping) and the text reads on
-// (no sentence end before, lowercase start). Stacked UI labels stay separate.
+// (see text-flow.mjs). Stacked UI labels stay separate.
 export function groupLines(lines) {
   const sorted = [...lines].sort((a, b) => a.y - b.y || a.x - b.x);
   const segments = [];
@@ -20,14 +21,13 @@ export function groupLines(lines) {
       const gap = line.y - (last.y + last.h);
       const overlapX = Math.min(last.x + last.w, line.x + line.w) - Math.max(last.x, line.x);
       const aligned = Math.abs(line.x - s.lines[0].x) < last.h * 1.5 || overlapX > Math.min(last.w, line.w) * 0.3;
-      const readsOn = !/[.!?:;…»"”)]$/.test(last.text.trim()) && /^[a-zа-яё(«"“]/.test(line.text.trim());
-      return gap > -last.h * 0.3 && gap < last.h * 0.9 && sameLine(last, line) && aligned && readsOn;
+      return gap > -last.h * 0.3 && gap < last.h * 0.9 && sameLine(last, line) && aligned && continues(last.text.trim(), line.text.trim());
     });
     if (seg) seg.lines.push(line);
     else segments.push({ lines: [line] });
   }
   for (const s of segments) {
-    s.text = s.lines.reduce((acc, l) => (acc.endsWith('-') ? acc.slice(0, -1) + l.text.trim() : acc ? `${acc} ${l.text.trim()}` : l.text.trim()), '');
+    s.text = s.lines.map((l) => l.text.trim()).reduce(join);
     const xs = s.lines.map((l) => l.x);
     const ys = s.lines.map((l) => l.y);
     s.x = Math.min(...xs);
@@ -95,13 +95,14 @@ function freeSide(pixels, box, bg, limit, dir) {
   return w;
 }
 
-// Greedy word wrap at font size fs for max width w.
+// Greedy wrap at font size fs for max width w: between words, or between word
+// pieces in scripts without spaces.
 function wrap(text, fs, w, weight) {
   const out = [];
   for (const para of String(text).split('\n')) {
     let line = '';
-    for (const word of para.split(/\s+/).filter(Boolean)) {
-      const next = line ? `${line} ${word}` : word;
+    for (const { text: word, glue } of breakable(para)) {
+      const next = line ? `${line}${glue ? '' : ' '}${word}` : word;
       if (line && measure(next, fs, weight) > w) {
         out.push(line);
         line = word;
@@ -232,5 +233,5 @@ export async function translateImage(app, { onNeedLanguages } = {}) {
   app.doc.changed();
   app.select(null);
   app.commit();
-  toast(t('editor.trImg.done', { n: replaced, from: (res.from || '').toUpperCase(), to: (res.to || '').toUpperCase() }), 4000);
+  toast(t('editor.trImg.done', { n: replaced, from: languageName(res.from), to: languageName(res.to) }), 4000);
 }
