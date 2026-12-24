@@ -17,6 +17,7 @@ const CHANNELS = {
     "app:permissions",
     "app:request-permission",
     "app:reveal",
+    "app:reveal-log",
     "app:suspend-hotkeys",
     "app:version",
     "capture:start",

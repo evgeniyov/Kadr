@@ -277,6 +277,9 @@ export default {
     'settings.about.github': 'Все функции бесплатны и доступны без ограничений.',
 
     // Updates
+    'settings.log': 'Журнал ошибок',
+    'settings.log.show': 'Показать файл',
+    'settings.logHint': 'Хранится только на этом компьютере. Приложите его, если сообщаете о сбое. В журнал могут попасть имена файлов.',
     'updates.title': 'Обновления',
     'updates.check': 'Проверить',
     'updates.checking': 'Проверяю…',
@@ -573,6 +576,9 @@ export default {
     'settings.about.shortcuts': 'Shortcuts',
     'settings.about.github': 'Every feature is free and unlocked.',
 
+    'settings.log': 'Error log',
+    'settings.log.show': 'Show File',
+    'settings.logHint': 'Stays on this computer. Attach it when you report a problem. It may contain file names.',
     'updates.title': 'Updates',
     'updates.check': 'Check Now',
     'updates.checking': 'Checking…',

@@ -57,7 +57,7 @@ no bundler, framework, or TypeScript. The interface supports Russian and English
 
 | Path | Owner |
 |---|---|
-| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates}.js` | core |
+| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates,log}.js` | core |
 | `src/renderer/{overlay,preview,pin,library,settings,scroller}/` | core |
 | `src/shared/*`, `src/shared/i18n/core.mjs` | core |
 | `src/main/editor.js`, `src/renderer/editor/`, `src/shared/i18n/editor.mjs` | editor |

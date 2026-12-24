@@ -11,6 +11,7 @@
       "app:open-release",
       "app:permissions",
       "app:request-permission",
+      "app:reveal-log",
       "app:suspend-hotkeys",
       "app:version",
       "library:clear",
