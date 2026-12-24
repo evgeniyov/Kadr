@@ -62,13 +62,17 @@ function transformImage(img, op) {
 }
 
 export class Doc extends EventTarget {
-  constructor(base, scale = 1) {
+  // `layers` restores an edited image: { objects, assets: [image], counterOffset }, where an
+  // image object's `asset` is an index into `assets`.
+  constructor(base, scale = 1, { objects = [], assets = [], counterOffset = 0 } = {}) {
     super();
     this.base = base;
     this.baseVersion = ++baseSeq;
     this.scale = scale; // image pixels per DIP
-    this.objects = [];
     this.assets = new Map(); // id → canvas | ImageBitmap (immutable, never removed during a session)
+    const ids = assets.map((img) => this.addAsset(img));
+    this.objects = objects.map((o) => (o.type === 'image' ? { ...o, asset: ids[o.asset] } : o));
+    this.counterOffset = counterOffset; // counters that are part of the base by now
     this.version = 0;
   }
 
@@ -132,7 +136,7 @@ export class Doc extends EventTarget {
 
   // 1-based number of a counter among all counters (so deleting one renumbers the rest).
   counterNumber(o) {
-    let n = 0;
+    let n = this.counterOffset;
     for (const x of this.objects) {
       if (x.type === 'counter') n++;
       if (x.id === o.id) return n;

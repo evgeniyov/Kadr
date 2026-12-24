@@ -182,6 +182,171 @@ async function editorRegressions(png, prepared) {
   console.log('PASS stale library save forks once, dirty capture/library close asks, Esc copies and closes');
 }
 
+// Edits library images in real windows, reopens them and compares every pixel with the flat PNG.
+async function editorLayers() {
+  ctx.settings.set({ library: { enabled: true }, editor: { backdrop: { enabled: false } } });
+  const library = ctx.modules.library.openWindow();
+  await until(library, '!!window.kadr');
+  const clip = require('../../src/main/clip');
+  const { writeImage } = clip;
+  clip.writeImage = async () => {};
+  const js = (win, body) => win.webContents.executeJavaScript(`(async () => {
+    const { app, output, actions } = window.__editor;
+    const add = (type, props, at) => {
+      const o = Object.assign(app.newObject(type, at.x || 0, at.y || 0, props), at);
+      app.doc.add(o);
+      app.commit();
+      return o;
+    };
+    ${body}
+  })()`);
+  const open = async (id) => {
+    await library.webContents.executeJavaScript(`kadr.invoke('library:open', ${JSON.stringify(id)})`);
+    const win = ctx.windowsOfKind('editor').at(-1);
+    await until(win, '!!window.__editor');
+    return win;
+  };
+  // Esc in the editor: copy, store in the library, close.
+  const copyAndClose = async (win) => {
+    const closed = once(win, 'closed');
+    await js(win, 'app.select(null); actions.escape();');
+    await closed;
+  };
+  // A light page with thin dark "secret" lines at 60,60 - 160,100 and stripes to tell positions apart.
+  const page = async (win) => js(win, `
+    const c = document.createElement('canvas');
+    c.width = 400; c.height = 240;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, 400, 240);
+    for (let x = 0; x < 400; x += 20) { g.fillStyle = 'hsl(' + x + ' 60% 60%)'; g.fillRect(x, 180, 10, 40); }
+    g.fillStyle = '#123456'; for (let x = 60; x < 160; x += 3) g.fillRect(x, 60, 1, 40);
+    app.doc.setBase(c);
+    app.commit();`);
+  const state = (win) => js(win, `
+    const res = await fetch(app.params.imageUrl);
+    const flat = await createImageBitmap(await res.blob());
+    const now = output.renderCanvas();
+    const pixels = (img) => {
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, c.width, c.height).data;
+    };
+    const a = pixels(flat), b = pixels(now);
+    let diff = flat.width === now.width && flat.height === now.height ? 0 : 255;
+    for (let i = 0; !diff && i < a.length; i++) if (Math.abs(a[i] - b[i]) > 2) diff = Math.abs(a[i] - b[i]);
+    return { diff, size: [now.width, now.height], types: app.doc.objects.map((o) => o.type), backdrop: !!app.backdrop.enabled,
+      dirty: app.dirty, canUndo: app.history.canUndo, scale: app.doc.scale };`);
+  const folder = (id) => path.join(ctx.paths.library, `${id}.layers`);
+  // Does any stored file still show the colour of these lines?
+  const secretIn = (dir) => fs.readdirSync(dir).filter((name) => name.endsWith('.png')).some((name) => {
+    const bitmap = nativeImage.createFromPath(path.join(dir, name)).toBitmap();
+    for (let i = 0; i < bitmap.length; i += 4) if (bitmap[i] === 0x56 && bitmap[i + 1] === 0x34 && bitmap[i + 2] === 0x12) return true;
+    return false;
+  });
+  const blank = nativeImage.createFromBitmap(Buffer.alloc(16, 255), { width: 2, height: 2 }).toPNG();
+  async function edit(setup) {
+    ctx.settings.set({ editor: { backdrop: { enabled: false } } });
+    const { id } = await ctx.modules.library.add(blank, { scale: 2 });
+    const win = await open(id);
+    await page(win);
+    await js(win, setup);
+    await copyAndClose(win);
+    return { id, win: await open(id) };
+  }
+  const backdrop = "app.setBackdrop({ enabled: true, type: 'gradient', gradient: 3, padding: 30, innerRadius: 12, autocrop: false });";
+
+  try {
+    const { id, win } = await edit(`
+      ${backdrop}
+      add('arrow', { color: '#FF3B30' }, { x1: 40, y1: 150, x2: 200, y2: 120, mx: 120, my: 135 });
+      add('text', { color: '#0A84FF' }, { x: 210, y: 40, text: 'Movable text' });
+      add('counter', {}, { x: 300, y: 150 });
+      const photo = document.createElement('canvas');
+      photo.width = 40; photo.height = 30;
+      photo.getContext('2d').fillStyle = '#00aa55';
+      photo.getContext('2d').fillRect(0, 0, 40, 30);
+      add('image', { asset: app.doc.addAsset(photo) }, { x: 250, y: 90, w: 80, h: 60 });`);
+    let seen = await state(win);
+    assert.deepEqual(seen, { diff: seen.diff, size: [520, 360], types: ['image', 'arrow', 'text', 'counter'], backdrop: true, dirty: false, canUndo: false, scale: 2 });
+    assert(seen.diff <= 2, `reopened image differs from the PNG by ${seen.diff}`);
+    // KADR_SMOKE_SHOTS=<folder> keeps pictures of the window for a look.
+    const shot = async (name) => {
+      if (!process.env.KADR_SMOKE_SHOTS) return;
+      fs.mkdirSync(process.env.KADR_SMOKE_SHOTS, { recursive: true });
+      fs.writeFileSync(path.join(process.env.KADR_SMOKE_SHOTS, name), (await win.webContents.capturePage(undefined, { stayHidden: true })).toPNG());
+    };
+    await shot('reopened.png');
+    ctx.settings.set({ editor: { backdrop: { enabled: true } } });
+    await js(win, "app.select(app.doc.objects.find((o) => o.type === 'arrow').id); app.nudgeSelected(60, 40); app.setBackdrop({ enabled: false });");
+    await wait(500); // longer than the delay before settings are written
+    assert.equal(ctx.settings.get('editor.backdrop.enabled'), true, 'an old image does not change the default for new captures');
+    await shot('changed.png');
+    const moved = await js(win, "return app.doc.objects.find((o) => o.type === 'arrow').x1;");
+    await copyAndClose(win);
+    const again = await open(id);
+    seen = await state(again);
+    assert.deepEqual([seen.size, seen.backdrop, seen.types.length], [[400, 240], false, 4]);
+    assert(seen.diff <= 2);
+    assert.equal(moved, 100);
+    assert.equal(await js(again, "return app.doc.objects.find((o) => o.type === 'arrow').x1;"), moved);
+    again.destroy();
+    console.log('PASS library image reopens with its objects and backdrop, is changed and stored again');
+
+    // What is under a conceal object is baked, the rest stays editable and looks the same.
+    const secret = '{ x: 50, y: 50, w: 120, h: 60 }';
+    const cases = {
+      pixelate: [`add('conceal', { concealType: 'pixelate' }, ${secret}); add('arrow', {}, { x1: 40, y1: 150, x2: 200, y2: 120, mx: 120, my: 135 });`, ['arrow'], false],
+      'pixelate with a backdrop': [`${backdrop} add('conceal', { concealType: 'pixelate' }, ${secret}); add('text', {}, { x: 60, y: 60, text: 'note' });`, ['text'], true],
+      'blur with a backdrop': [`${backdrop} add('conceal', { concealType: 'blur' }, ${secret}); add('text', {}, { x: 60, y: 60, text: 'note' });`, ['text'], true],
+      'erase, pending text recognition': [`${backdrop} add('conceal', { concealType: 'erase-text' }, ${secret}); add('oval', {}, { x: 60, y: 60, w: 50, h: 30 });`, ['oval'], true],
+      'counters on both sides': [`add('counter', {}, { x: 300, y: 60 }); app.doc.add(Object.assign(app.newObject('conceal', 0, 0, { concealType: 'erase' }), ${secret}), 1); add('counter', {}, { x: 340, y: 60 });`, ['counter'], false],
+      'spotlights on both sides': [`${backdrop} add('spotlight', {}, { x: 20, y: 20, w: 200, h: 140 }); add('conceal', { concealType: 'erase' }, ${secret}); add('spotlight', {}, { x: 240, y: 20, w: 90, h: 90 }); add('line', {}, { x1: 10, y1: 10, x2: 90, y2: 30 });`, ['line'], null],
+      'blur across the edge of the image': [`${backdrop} add('conceal', { concealType: 'blur' }, { x: -20, y: 40, w: 200, h: 80 }); add('line', {}, { x1: -20, y1: 10, x2: 90, y2: 30 });`, ['line'], null],
+      'arrow into the padding below a conceal': [`${backdrop} app.doc.add(Object.assign(app.newObject('arrow', 0, 0), { x1: -25, y1: 10, x2: 200, y2: 120, mx: 87, my: 65 }), 0); app.doc.add(Object.assign(app.newObject('conceal', 0, 0, { concealType: 'erase' }), ${secret}), 1); add('line', {}, { x1: 10, y1: 10, x2: 90, y2: 30 });`, ['line'], null],
+      'auto-crop': [`${backdrop} app.setBackdrop({ autocrop: true }); add('conceal', { concealType: 'erase' }, ${secret}); add('line', {}, { x1: 10, y1: 10, x2: 90, y2: 30 });`, ['line'], null],
+    };
+    for (const [name, [setup, types, hasBackdrop]] of Object.entries(cases)) {
+      const h = await edit(setup);
+      const now = await state(h.win);
+      console.log(`${name}: difference ${now.diff}, backdrop ${now.backdrop}`);
+      assert(now.diff <= 2, `${name}: reopened image differs by ${now.diff}`);
+      assert.deepEqual(now.types, types, name);
+      if (hasBackdrop !== null) assert.equal(now.backdrop, hasBackdrop, name);
+      assert.equal(secretIn(folder(h.id)), false, name);
+      h.win.destroy();
+    }
+    // A backdrop picture is stored as the user's own file.
+    const photo = path.join(ctx.paths.userData, 'photo.jpg');
+    fs.writeFileSync(photo, nativeImage.createFromPath(path.join(folder(id), 'base.png')).toJPEG(80));
+    const pictured = await edit(`await app.loadBackdropImage(${JSON.stringify(ctx.dataUrl(photo))});
+      app.setBackdrop({ enabled: true, type: 'image', padding: 30 });`);
+    assert.deepEqual(fs.readFileSync(path.join(folder(pictured.id), 'backdrop.png')), fs.readFileSync(photo));
+    seen = await state(pictured.win);
+    assert.deepEqual([seen.diff, seen.backdrop, seen.types], [0, true, []]);
+    pictured.win.destroy();
+    const plain = await edit("add('line', {}, { x1: 10, y1: 10, x2: 90, y2: 30 });");
+    assert.equal(secretIn(folder(plain.id)), true, 'the same lines without a conceal object is found');
+    plain.win.destroy();
+    console.log('PASS concealed pixels are in none of the stored files and the reopened image looks the same');
+
+    // Only a conceal object: nothing is left to edit, and the default backdrop stays away.
+    const flat = await edit(`add('conceal', { concealType: 'erase' }, ${secret});`);
+    assert(!fs.existsSync(folder(flat.id)));
+    flat.win.destroy();
+    ctx.settings.set({ editor: { backdrop: { enabled: true } } });
+    flat.win = await open(flat.id);
+    seen = await state(flat.win);
+    assert.deepEqual([seen.diff, seen.size, seen.types, seen.backdrop, seen.dirty], [0, [400, 240], [], false, false]);
+    flat.win.destroy();
+    console.log('PASS flat edited image opens without the default backdrop');
+  } finally {
+    clip.writeImage = writeImage;
+    ctx.settings.set({ library: { enabled: false }, editor: { backdrop: { enabled: false } } });
+  }
+}
+
 async function libraryRecordings(clip) {
   const video = path.join(tmp, 'Synthetic recording.mp4');
   fs.copyFileSync(clip, video);
@@ -481,7 +646,7 @@ app.whenReady().then(async () => {
   console.log('PASS video editor playback and byte-range seek response');
   await removeParts(videoWin, clip);
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, translationTargets, resetHotkeys, updateCheck, delayedCountdown]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, translationTargets, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

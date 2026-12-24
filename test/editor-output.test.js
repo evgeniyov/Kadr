@@ -6,9 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const withoutImports = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/^import .*;\s*$/gm, '').replace(/^export /gm, '');
-function outputHarness({ encode, invoke = async () => '/tmp/synthetic.png', meta = {}, makeCanvas = (width, height) => ({ width, height }) } = {}) {
+function outputHarness({ encode, encodeLayers = async () => null, invoke = async () => '/tmp/synthetic.png', meta = {}, makeCanvas = (width, height) => ({ width, height }) } = {}) {
   const app = { doc: { version: 0 }, backdropVersion: 0, backdrop: {}, dirty: true, params: { meta }, textEditor: { commit() {} }, renderer: { bgImage: null, layout: () => ({ width: 10, height: 10 }), render: (canvas) => { canvas.revision = app.doc.version; } } };
-  const Output = vm.runInNewContext(withoutImports('src/renderer/editor/output.js') + '\nOutput;', { console, Buffer, Uint8Array, kadr: { invoke }, t: (x) => x, toast: () => {}, getSettings: () => ({ imageFormat: 'jpg' }), makeCanvas, canvasToBytes: encode || (async (c, fmt) => Buffer.from(`${fmt}:${c.revision}`)) });
+  const Output = vm.runInNewContext(withoutImports('src/renderer/editor/output.js') + '\nOutput;', { console, Buffer, Uint8Array, kadr: { invoke }, t: (x) => x, toast: () => {}, getSettings: () => ({ imageFormat: 'jpg' }), captureLayers: (from) => ({ revision: from.doc.version }), encodeLayers, makeCanvas, canvasToBytes: encode || (async (c, fmt) => Buffer.from(`${fmt}:${c.revision}`)) });
   return { app, output: new Output(app) };
 }
 test('failed image load shows an error and never creates an editable blank document', async () => {
@@ -102,6 +102,32 @@ test('a delayed copy cannot overwrite the library image stored by a newer save',
   const saving = h.output.save(); await new Promise(setImmediate);
   release(); await Promise.all([copying, saving]);
   assert.deepEqual(libraryWrites, ['png:0', 'png:1']);
+});
+
+test('a copy reaches the clipboard before the layers are encoded, and they match the copied revision', async () => {
+  const calls = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = outputHarness({ meta: { libraryId: 'fixture' },
+    encodeLayers: async (layers) => { calls.push('encode'); await gate; return layers; },
+    invoke: async (channel, data) => { calls.push(channel === 'library:update-image' ? data : channel); } });
+  const copying = h.output.copy({ onCopied: () => calls.push('copied') });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ['clipboard:write-image', 'copied', 'encode']);
+  h.app.doc.version++;
+  release(); await copying;
+  assert.equal(calls[3].data.toString(), 'png:0');
+  assert.equal(calls[3].layers.revision, 0);
+});
+
+test('an image whose layers cannot be encoded is still stored flat', async () => {
+  let stored;
+  const h = outputHarness({ meta: { libraryId: 'fixture' },
+    encodeLayers: async () => { throw new Error('synthetic encoding failure'); },
+    invoke: async (channel, data) => { if (channel === 'library:update-image') stored = data; } });
+  assert.equal(await h.output.copy(), true);
+  assert.equal(stored.data.toString(), 'png:0');
+  assert.equal(stored.layers, null);
 });
 
 test('GIF before and after frames use the same revision even if edits arrive during encoding', async () => {

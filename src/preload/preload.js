@@ -28,6 +28,7 @@ const CHANNELS = {
     "editor:close-save-finished",
     "editor:dirty",
     "editor:export-gif",
+    "editor:hide",
     "editor:import-image",
     "editor:ready",
     "editor:save-original",

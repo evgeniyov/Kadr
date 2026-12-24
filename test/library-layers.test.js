@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const atomic = require('../src/main/atomic-file');
 const { shot, makeDir, seed, start } = require('./library-harness');
+const { Canvas, install } = require('./fake-canvas');
 
 const base = { id: 'o1', color: '#FF3B30', size: 3, opacity: 1, shadow: false, k: 1 };
 const arrow = { ...base, type: 'arrow', x1: 1, y1: 2, x2: 30, y2: 40, mx: 15, my: 21, style: 'classic' };
@@ -169,4 +170,109 @@ test('a save that forks a copy keeps the layers with the copy', async (t) => {
   assert.equal((await open(next, 'a')).layers.objects[0].x1, 1);
   const flat = await update(h, { layers: null });
   assert.deepEqual({ ...(await open(h, flat.id)).backdrop }, { enabled: false });
+});
+
+// ---- The renderer's side on a software canvas ----------------------------------
+
+const SECRET = [0x12, 0x34, 0x56];
+const BURIED = 'text below the conceal object';
+
+async function editor() {
+  install({ fetch: async (url) => new Response(fs.readFileSync(url)) });
+  const [{ captureLayers, encodeLayers, loadLayers }, { Doc, makeCanvas }, { Renderer }] = await Promise.all(
+    ['layers', 'doc', 'render'].map((name) => import(`../src/renderer/editor/${name}.js`)));
+  const app = (canvas, scale, stored, backdrop = { enabled: false }) => {
+    const doc = new Doc(canvas, scale, stored);
+    return { doc, backdrop, renderer: new Renderer(doc) };
+  };
+  const render = ({ doc, renderer, backdrop }) => {
+    const layout = renderer.layout(backdrop);
+    const canvas = makeCanvas(layout.width, layout.height);
+    renderer.render(canvas, { layout, backdrop: layout.backdrop ? backdrop : null });
+    return canvas;
+  };
+  const reopen = async (options) => {
+    const stored = await loadLayers(options.layers);
+    return app(stored.base, stored.scale, stored, options.backdrop);
+  };
+  const store = async (h, from, version = 0) => {
+    const flat = render(from);
+    await update(h, { baseVersion: version, data: Buffer.from(flat.data), layers: await encodeLayers(captureLayers(from)) });
+    return flat;
+  };
+  return { app, reopen, store, render };
+}
+
+function secretPage() {
+  const canvas = new Canvas(60, 40);
+  const g = canvas.getContext();
+  g.fillStyle = '#eeeeee'; g.fillRect(0, 0, 60, 40);
+  g.fillStyle = '#123456'; g.fillRect(10, 10, 12, 8);
+  return canvas;
+}
+const box = { ...base, type: 'rect', fill: 'solid', radius: 0, x: 30, y: 20, w: 10, h: 10 };
+const storedBytes = (dir) => fs.readdirSync(folder(dir)).map((name) => fs.readFileSync(path.join(folder(dir), name)));
+const holds = (dir, bytes) => storedBytes(dir).some((file) => file.includes(bytes));
+
+test('pixels, text and images under a conceal object are in none of the stored files', async (t) => {
+  const { app, reopen, store, render } = await editor();
+  const solid = { enabled: true, type: 'solid', solid: '#224466', padding: 6, innerRadius: 0, shadow: 0 };
+  const cover = { ...base, id: 'c', type: 'conceal', mode: 'erase', textOnly: false, boxes: null, ocrKey: '', x: 8, y: 8, w: 16, h: 12 };
+  const secretImage = new Canvas(4, 4);
+  secretImage.getContext().fillStyle = '#123456';
+  secretImage.getContext().fillRect(0, 0, 4, 4);
+  const buried = [
+    { ...base, id: 'i', type: 'image', x: 12, y: 12, w: 4, h: 4, asset: 0 },
+    { ...base, id: 'n', type: 'counter', x: -500, y: -500, label: BURIED },
+  ];
+  const pending = { ...cover, textOnly: true, boxes: [{ x: 1, y: 1, w: 1, h: 1 }], ocrKey: 'recognised before a resize' };
+  for (const conceal of [cover, pending]) for (const backdrop of [{ enabled: false }, solid]) {
+    const dir = makeDir(t); seed(dir, [shot('a')]);
+    const h = start(dir);
+    const doc = { objects: [...buried, conceal, box], assets: [secretImage] };
+    const source = app(secretPage(), 1, doc, backdrop);
+    const flat = await store(h, source);
+    assert(!holds(dir, Buffer.from(SECRET)));
+    assert(!holds(dir, Buffer.from(BURIED)) && !holds(dir, Buffer.from('boxes')));
+    assert.equal(source.doc.objects.length, 4, 'the open editor still has everything');
+
+    const again = await reopen(await open(h));
+    assert.deepEqual(again.doc.objects.map((o) => o.type), ['rect']);
+    assert.equal(again.backdrop.enabled, backdrop.enabled);
+    assert.deepEqual(render(again).data, flat.data);
+    assert.equal(again.doc.counterNumber({}), 2, 'numbering goes on after the baked counter');
+  }
+
+  // The same page without a conceal object does store these pixels, so the search works.
+  const dir = makeDir(t); seed(dir, [shot('a')]);
+  await store(start(dir), app(secretPage(), 1, { objects: [box] }));
+  assert(holds(dir, Buffer.from(SECRET)));
+});
+
+test('nothing is stored when only a conceal object, or nothing at all, is left', async (t) => {
+  const { app, store } = await editor();
+  for (const objects of [[], [{ ...base, type: 'conceal', mode: 'erase', x: 8, y: 8, w: 16, h: 12 }]]) {
+    const dir = makeDir(t); seed(dir, [shot('a')]);
+    const h = start(dir);
+    await store(h, app(secretPage(), 1, { objects }));
+    assert(!fs.existsSync(folder(dir)));
+    assert.equal((await open(h)).layers, null);
+  }
+});
+
+test('moving an object and removing the backdrop after reopening is stored again', async (t) => {
+  const { app, reopen, store, render } = await editor();
+  const dir = makeDir(t); seed(dir, [shot('a')]);
+  const h = start(dir);
+  await store(h, app(secretPage(), 2, { objects: [box] }, { enabled: true, type: 'solid', solid: '#224466', padding: 6, innerRadius: 0, shadow: 0 }));
+  const second = await reopen(await open(h));
+  assert.equal(second.doc.scale, 2);
+  second.doc.objects[0].x = 45;
+  second.backdrop = { enabled: false };
+  const flat = await store(h, second, 1);
+  assert.deepEqual([flat.width, flat.height], [60, 40]);
+  const third = await reopen(await open(h));
+  assert.equal(third.doc.objects[0].x, 45);
+  assert.equal(third.backdrop.enabled, false);
+  assert.deepEqual(render(third).data, flat.data);
 });

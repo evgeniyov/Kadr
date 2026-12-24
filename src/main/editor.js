@@ -1,9 +1,9 @@
 'use strict';
 // Annotation editor: window management and editor-specific IPC.
 //
-//   openEditor({ imagePath, scale, meta, options }) → BrowserWindow
+//   openEditor({ imagePath, scale, meta, options, layers, backdrop }) → BrowserWindow
 //   prepareEditor() / discardPreparedEditor() around a capture that ends in the editor
-//   IPC: editor:ready, editor:import-image, editor:export-gif
+//   IPC: editor:ready, editor:hide, editor:import-image, editor:export-gif
 
 const fs = require('fs');
 const { writeFileAtomic } = require('./atomic-file');
@@ -192,16 +192,19 @@ function hasPrepared() {
 
 // pixels: { width, height, data: BGRA } — handed to a prepared window instead of loading
 // imagePath, which may still be being written.
-function openEditor({ imagePath, scale = 1, meta = {}, options = {}, usePrepared = false, pixels = null } = {}) {
+// layers: what library-layers.js read for an edited image; imagePath is then the fallback.
+// backdrop: the image's own backdrop instead of the default from settings.
+function openEditor({ imagePath, scale = 1, meta = {}, options = {}, usePrepared = false, pixels = null, layers = null, backdrop: ownBackdrop = null } = {}) {
   if (!pixels && (!imagePath || !fs.existsSync(imagePath))) throw new Error(`editor: image not found: ${imagePath}`);
   const file = pixels ? imagePath : ensureInUserData(imagePath);
-  const s = Number(scale) > 0 ? Number(scale) : 1;
-  const size = pixels ? { width: pixels.width, height: pixels.height } : imageSize(file);
+  const flatScale = Number(scale) > 0 ? Number(scale) : 1;
+  const s = layers?.scale || flatScale;
+  const size = pixels ? { width: pixels.width, height: pixels.height } : imageSize(layers?.base || file);
 
   // Size the window to show the image at real size (1/scale) where possible.
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const wa = display.workArea;
-  const bd = ctx.settings.get('editor.backdrop') || {};
+  const bd = ownBackdrop || ctx.settings.get('editor.backdrop') || {};
   const backdrop = !!(options.backdrop || bd.enabled);
   const bdPad = backdrop ? (bd.padding ?? 64) * 2 : 0;
   const maxW = Math.floor(wa.width * 0.9);
@@ -211,11 +214,13 @@ function openEditor({ imagePath, scale = 1, meta = {}, options = {}, usePrepared
   const bounds = { width, height, x: Math.round(wa.x + (wa.width - width) / 2), y: Math.round(wa.y + (wa.height - height) / 2) };
   const minSize = { width: Math.min(MIN_W, maxW), height: Math.min(MIN_H, maxH) };
   const title = meta?.fileName || 'Kadr';
-  const imageUrl = ctx.dataUrl(file);
+  const url = (p) => (meta?.libraryId ? `${ctx.dataUrl(p)}?v=${meta.libraryVersion ?? 0}` : ctx.dataUrl(p));
   const params = {
     imagePath: file,
-    imageUrl: meta?.libraryId ? `${imageUrl}?v=${meta.libraryVersion ?? 0}` : imageUrl,
-    scale: s,
+    imageUrl: url(file),
+    scale: flatScale,
+    layers: layers && { ...layers, base: url(layers.base), assets: layers.assets.map(url), backdropImage: layers.backdropImage && url(layers.backdropImage) },
+    backdrop: ownBackdrop,
     meta: meta || {},
     options: options || {},
     backdropImageUrl: backdropImageUrl(),
@@ -258,6 +263,7 @@ function trackDocument(win, filePath) {
     e.preventDefault();
     if (state.closePhase) return;
     state.closePhase = 'prompting';
+    if (!win.isVisible()) win.show(); // quitting while a hidden editor still stores its image
     dialog
       .showMessageBox(win, {
         type: 'warning',
@@ -323,6 +329,12 @@ async function importImage(e, { path: src } = {}) {
 
 function register() {
   ctx.settings.registerDefaults('editor', EXTRA_DEFAULTS);
+  // The image is on the clipboard and the window only waits for the library to store it.
+  // macOS leaves an empty space behind when a full-screen window hides.
+  ctx.handle('editor:hide', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win && !win.isFullScreen()) win.hide();
+  });
   ctx.handle('editor:ready', (e) => {
     const entry = ctx.entryFor(e.sender);
     if (entry?.params) delete entry.params.pixels;
