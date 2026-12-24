@@ -1,11 +1,15 @@
-// Screenshot library: search, open, copy, pin, reveal, drag out, delete.
-import { initPage, kadr, t, el, $, toast, getSettings, getLang, plural } from '../../shared/ui.js';
+// Library of screenshots and recordings: search, filter, open, copy, pin, reveal, drag out,
+// delete with undo.
+import { initPage, kadr, t, el, $, $$, toast, getSettings, getLang, plural, formatDuration } from '../../shared/ui.js';
 
 await initPage({ onSettings: (s, p, { langChanged }) => langChanged && load() });
 
 const grid = $('#grid');
 const search = $('#search');
 let items = [];
+let kind = 'all'; // all | screenshots | recordings
+const undos = []; // deletions that can still be undone, newest last
+let hideUndo = null;
 const selected = new Set();
 let searchTimer = 0;
 let loadGeneration = 0;
@@ -13,6 +17,7 @@ let loadGeneration = 0;
 const ICON = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
 };
 
@@ -34,12 +39,61 @@ function toolButton(name, tip, fn) {
   return el('button', { 'data-tip': tip, html: `<svg viewBox="0 0 24 24">${ICON[name]}</svg>`, onclick: (e) => (e.stopPropagation(), fn()) });
 }
 
+async function copy(it) {
+  await kadr.invoke('library:copy', it.id);
+  toast(t('notify.copied'));
+}
+
+// channel: library:open | library:reveal. Both report a video that is no longer there.
+async function show(channel, id) {
+  if ((await kadr.invoke(channel, id)) === false) toast(`${t('library.missing')}. ${t('library.missingHint')}`, 3000);
+}
+
+async function remove(ids) {
+  const deleted = await kadr.invoke('library:delete', ids);
+  if (!deleted) return;
+  undos.push({ ...deleted, until: Date.now() + deleted.ms });
+  showUndo();
+}
+
+// One toast for the latest deletion; after an undo it offers the one before.
+function showUndo() {
+  hideUndo?.();
+  hideUndo = null;
+  const last = undos.at(-1);
+  const left = last ? last.until - Date.now() : 0;
+  if (left <= 0) return void (undos.length = 0);
+  const text = t(last.videosKept ? 'library.deletedVideosKept' : 'library.deleted', { n: last.count });
+  hideUndo = toast(el('div.undo', el('span', text), el('button', { onclick: undo }, t('library.undo'))), left);
+}
+
+async function undo() {
+  const last = undos.pop();
+  if (!last || last.until <= Date.now()) return;
+  const restored = await kadr.invoke('library:undo-delete', last.batch);
+  showUndo();
+  if (!restored) toast(t('library.undoLate'));
+}
+
+function thumb(it) {
+  const img = el('img', { src: it.thumbUrl, loading: 'lazy', alt: '', onerror: () => img.remove() });
+  if (!it.video) return el('div.thumb', img);
+  return el(
+    'div.thumb',
+    img,
+    it.missing
+      ? el('div.missing', { title: it.path }, el('b', t('library.missing')), el('span', t('library.missingHint')))
+      : el('div.play', { html: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>' }),
+    it.durationMs > 0 && el('span.duration', formatDuration(it.durationMs))
+  );
+}
+
 function tile(it) {
   const node = el(
     'div.tile',
     {
-      class: `tile${selected.has(it.id) ? ' selected' : ''}`,
-      draggable: 'true',
+      class: `tile${selected.has(it.id) ? ' selected' : ''}${it.missing ? ' gone' : ''}`,
+      draggable: String(!it.missing),
       onclick: (e) => {
         if (e.metaKey || e.ctrlKey) {
           selected.has(it.id) ? selected.delete(it.id) : selected.add(it.id);
@@ -51,22 +105,20 @@ function tile(it) {
           node.classList.add('selected');
         }
       },
-      ondblclick: () => kadr.invoke('library:open', it.id),
+      ondblclick: () => show('library:open', it.id),
       ondragstart: (e) => {
         e.preventDefault();
         kadr.send('library:start-drag', it.id);
       },
     },
-    el('div.thumb', el('img', { src: it.thumbUrl, loading: 'lazy', alt: '' })),
-    el('div.meta', el('span.app', it.appName || it.windowTitle || `${it.width} × ${it.height}`), el('span', timeLabel(it.created))),
+    thumb(it),
+    el('div.meta', el('span.app', it.name || it.appName || it.windowTitle || `${it.width} × ${it.height}`), el('span', timeLabel(it.created))),
     el(
       'div.tools',
-      toolButton('copy', t('library.copy'), async () => {
-        await kadr.invoke('library:copy', it.id);
-        toast(t('notify.copied'));
-      }),
-      toolButton('pin', t('library.pin'), () => kadr.invoke('library:pin', it.id)),
-      toolButton('trash', t('library.delete'), () => kadr.invoke('library:delete', [it.id]))
+      !it.video && toolButton('copy', t('library.copy'), () => copy(it)),
+      !it.video && toolButton('pin', t('library.pin'), () => kadr.invoke('library:pin', it.id)),
+      it.video && !it.missing && toolButton('folder', t('library.reveal'), () => show('library:reveal', it.id)),
+      toolButton('trash', t('library.delete'), () => remove([it.id]))
     )
   );
   node.addEventListener('contextmenu', (e) => {
@@ -79,12 +131,12 @@ function tile(it) {
 function showMenu(it) {
   // Lightweight inline menu using native confirm-less actions.
   const actions = [
-    [t('library.open'), () => kadr.invoke('library:open', it.id)],
-    [t('library.copy'), () => kadr.invoke('library:copy', it.id).then(() => toast(t('notify.copied')))],
-    [t('library.pin'), () => kadr.invoke('library:pin', it.id)],
-    [t('library.reveal'), () => kadr.invoke('library:reveal', it.id)],
-    [t('library.delete'), () => kadr.invoke('library:delete', [it.id])],
-  ];
+    !it.missing && [t('library.open'), () => show('library:open', it.id)],
+    !it.video && [t('library.copy'), () => copy(it)],
+    !it.video && [t('library.pin'), () => kadr.invoke('library:pin', it.id)],
+    !it.missing && [t('library.reveal'), () => show('library:reveal', it.id)],
+    [t('library.delete'), () => remove([it.id])],
+  ].filter(Boolean);
   const prev = document.querySelector('.ctx-menu');
   if (prev) prev.closeMenu ? prev.closeMenu() : prev.remove();
   let closed = false;
@@ -126,6 +178,19 @@ const lastPointer = { x: 0, y: 0 };
 addEventListener('pointerdown', (e) => Object.assign(lastPointer, { x: e.clientX, y: e.clientY }), true);
 addEventListener('contextmenu', (e) => Object.assign(lastPointer, { x: e.clientX, y: e.clientY }), true);
 
+function countLabel() {
+  const videos = items.filter((it) => it.video).length;
+  const prefix = !videos ? 'library' : videos === items.length ? 'library.recordings' : 'library.items';
+  const word = plural(items.length, ['one', 'few', 'many'].map((form) => t(`${prefix}.${form}`)));
+  return t('library.count', { n: items.length, word });
+}
+
+function emptyText() {
+  if (search.value.trim()) return t('library.nothingFound');
+  if (!getSettings().library.enabled) return t('library.disabled');
+  return t({ all: 'library.empty', screenshots: 'library.emptyScreenshots', recordings: 'library.emptyRecordings' }[kind]);
+}
+
 function render() {
   const groups = new Map();
   for (const it of items) {
@@ -134,17 +199,16 @@ function render() {
     groups.get(k).items.push(it);
   }
   grid.replaceChildren(...[...groups.values()].flatMap((g) => [el('div.day', g.label), el('div.tiles', g.items.map(tile))]));
-  $('#count').textContent = items.length ? t('library.count', { n: items.length, word: plural(items.length, [t('library.one'), t('library.few'), t('library.many')]) }) : '';
-  const s = getSettings();
+  $('#count').textContent = items.length ? countLabel() : '';
   $('#empty').classList.toggle('hidden', items.length > 0);
-  $('#empty-text').textContent = !s.library.enabled ? t('library.disabled') : t('library.empty');
+  $('#empty-text').textContent = emptyText();
 }
 
 async function load() {
   const generation = ++loadGeneration;
   const query = search.value.trim();
   try {
-    const result = await kadr.invoke('library:list', { query });
+    const result = await kadr.invoke('library:list', { query, kind });
     if (generation !== loadGeneration || query !== search.value.trim()) return;
     items = result;
     for (const id of [...selected]) if (!items.some((i) => i.id === id)) selected.delete(id);
@@ -159,6 +223,14 @@ search.addEventListener('input', () => {
   searchTimer = setTimeout(load, 180);
 });
 
+$$('#filter button').forEach((button) =>
+  button.addEventListener('click', () => {
+    kind = button.dataset.kind;
+    for (const b of $$('#filter button')) b.setAttribute('aria-pressed', String(b === button));
+    load();
+  })
+);
+
 addEventListener('keydown', async (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (e.target === search) {
@@ -168,11 +240,14 @@ addEventListener('keydown', async (e) => {
     }
     return;
   }
-  if ((e.key === 'Backspace' || e.key === 'Delete') && selected.size) kadr.invoke('library:delete', [...selected]);
-  else if (e.key === 'Enter' && selected.size) [...selected].forEach((id) => kadr.invoke('library:open', id));
+  if ((e.key === 'Backspace' || e.key === 'Delete') && selected.size) remove([...selected]);
+  else if (mod && !e.shiftKey && (e.code === 'KeyZ' || e.key?.toLowerCase() === 'z')) {
+    e.preventDefault();
+    undo();
+  } else if (e.key === 'Enter' && selected.size) [...selected].forEach((id) => show('library:open', id));
   else if (mod && (e.code === 'KeyC' || e.key?.toLowerCase() === 'c') && selected.size === 1) {
-    await kadr.invoke('library:copy', [...selected][0]);
-    toast(t('notify.copied'));
+    const it = items.find((i) => selected.has(i.id));
+    if (it && !it.video) await copy(it);
   } else if (mod && (e.code === 'KeyF' || e.key?.toLowerCase() === 'f')) search.focus();
   else if (mod && (e.code === 'KeyA' || e.key?.toLowerCase() === 'a')) {
     items.forEach((i) => selected.add(i.id));

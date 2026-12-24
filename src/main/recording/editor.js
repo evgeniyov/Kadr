@@ -182,7 +182,10 @@ async function runExport(sender, rawSpec, target) {
     else await fs.promises.rename(tmp, file);
     ctx.grantPath(sender, file);
     const size = (await fs.promises.stat(file)).size;
-    if (dest.replace) ed.raw = false;
+    if (dest.replace) {
+      ed.raw = false;
+      ctx.modules.library?.refreshRecording(file, out).catch((err) => console.warn('[recorder] library entry not refreshed', err));
+    }
     return { path: file, name: path.basename(file), size, replaced: !!dest.replace, copy, ...out };
   } catch (err) {
     if (ac.signal.aborted) return { cancelled: true };

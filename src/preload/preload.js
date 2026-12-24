@@ -37,6 +37,7 @@ const CHANNELS = {
     "library:open",
     "library:pin",
     "library:reveal",
+    "library:undo-delete",
     "library:update-image",
     "native:capabilities",
     "native:ocr",

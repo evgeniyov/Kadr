@@ -13,7 +13,7 @@ function harness() {
     kadr: { invoke: (_, args) => new Promise((resolve, reject) => requests.push({ ...args, resolve, reject })) },
     toast: (message) => errors.push(message), t: (key) => key,
     record: (items) => rendered.push(items) });
-  vm.runInContext(`let items = []; let loadGeneration = 0; const render = () => record(items); ${load}`, context);
+  vm.runInContext(`let items = []; let kind = 'all'; let loadGeneration = 0; const render = () => record(items); ${load}`, context);
   return { context, requests, rendered, errors, load: () => vm.runInContext('load()', context) };
 }
 test('a delayed old search cannot replace current library results or selection', async () => {

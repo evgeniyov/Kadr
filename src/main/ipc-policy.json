@@ -58,6 +58,7 @@
       "library:open",
       "library:pin",
       "library:reveal",
+      "library:undo-delete",
       "settings:get",
       "win:close",
       "win:params"

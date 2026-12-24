@@ -297,10 +297,12 @@ for (const channel of ['library:delete', 'library:clear']) test(`${channel} cann
     if (path.basename(file) === 'fixture.png' && data.toString() === 'redacted') { entered(); await release; }
     return atomic.writeFileAtomic(file, data);
   } });
+  h.ctx.newId = () => 'undo-batch';
   const updating = h.lib.updateImage('fixture', Buffer.from('redacted'), 0); await started;
   const deleting = h.handlers.get(channel)({}, ['fixture']); await new Promise(setImmediate); finish();
   await Promise.all([updating, deleting]); await h.lib.flush();
   assert.equal(h.handlers.get('library:list')({}, {}).length, 0);
+  if (channel === 'library:delete') await h.timers.filter((timer) => timer.ms > 8000 && !timer.cancelled).at(-1).fn(); // the undo time is over
   assert.equal(fs.existsSync(path.join(h.dir, 'fixture.png')), false);
   assert.equal(fs.existsSync(path.join(h.dir, 'fixture.thumb.jpg')), false);
 });

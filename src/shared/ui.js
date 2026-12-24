@@ -92,6 +92,7 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 let toastHost;
+// message: text or a node. Returns a function that hides the toast early.
 export function toast(message, ms = 1800) {
   if (!toastHost) {
     toastHost = el('div.toast-host');
@@ -99,10 +100,12 @@ export function toast(message, ms = 1800) {
   }
   const n = el('div.toast', message);
   toastHost.append(n);
-  setTimeout(() => {
+  const hide = () => {
     n.classList.add('out');
     setTimeout(() => n.remove(), 220);
-  }, ms);
+  };
+  setTimeout(hide, ms);
+  return hide;
 }
 
 // Encode a canvas into bytes. format: 'png' | 'jpg' | 'webp'; quality 0..100

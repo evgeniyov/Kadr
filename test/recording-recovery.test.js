@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { EventEmitter } = require('node:events');
 
-function harness(t, failure = null) {
+function harness(t, failure = null, library = undefined) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kadr-recording-recovery-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const recordings = path.join(dir, 'recordings'), saved = path.join(dir, 'saved');
@@ -23,7 +23,7 @@ function harness(t, failure = null) {
   const rs = { saveFolder: saved, fileNameTemplate: 'recording', countdown: 0, systemAudio: true, format: 'mp4' };
   const ctx = {
     isMac: true, paths: { recordings }, newId: () => `id${++serial}`,
-    handle: (name, fn) => { handlers[name] = fn; }, t: (key) => key, notify() {}, modules: { native },
+    handle: (name, fn) => { handlers[name] = fn; }, t: (key) => key, notify() {}, modules: { native, library },
     settings: { defaults: { recording: rs }, get: (key) => key === 'recording' ? rs
       : key === 'recording.afterRecording' ? 'none' : key === 'recording.hideControlsWhileRecording' ? true : null, set() {} },
     formatFileName: (s) => s, uniquePath: (folder, base, ext) => path.join(folder, `${base}.${ext}`),
@@ -159,4 +159,21 @@ test('a failed output probe is not misclassified as an empty recording', async (
     module, require: (id) => id === '../ffmpeg' ? ffmpeg : localRequire(id),
   }, { filename: file });
   await assert.rejects(module.exports.finalize({ input: '/synthetic/input.mp4', output: '/synthetic/output.mp4' }), (e) => e === failure);
+});
+
+test('saved and recovered recordings go to the library, and its failure does not affect them', async (t) => {
+  for (const broken of [false, true]) {
+    const added = [];
+    const h = harness(t, null, { addRecording: async (file, info) => {
+      added.push([path.basename(file), info.durationMs]);
+      if (broken) throw new Error('synthetic library failure');
+    } });
+    const { result } = await h.record();
+    assert(fs.existsSync(result.path));
+    fs.writeFileSync(path.join(h.recordings, 'raw-crashed.mp4'), 'crashed');
+    await h.recover();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(added, [['recording.mp4', 1000], ['recording recorder.file.recovered.mp4', 1000]]);
+    assert.equal(fs.readFileSync(path.join(h.saved, added[1][0]), 'utf8'), 'crashed');
+  }
 });

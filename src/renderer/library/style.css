@@ -26,6 +26,19 @@ header h1 {
 }
 #search {
   width: 280px;
+  min-width: 120px;
+}
+header h1,
+#count,
+#filter > button,
+.meta span {
+  white-space: nowrap;
+}
+@media (max-width: 680px) {
+  header h1,
+  #count {
+    display: none;
+  }
 }
 main {
   flex: 1;
@@ -60,6 +73,7 @@ main {
   outline-offset: 1px;
 }
 .thumb {
+  position: relative;
   height: 140px;
   background: var(--bg-sunken);
   display: flex;
@@ -72,6 +86,65 @@ main {
   max-height: 100%;
   object-fit: contain;
   display: block;
+}
+.play {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(20, 20, 22, 0.62);
+}
+.play svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 9px;
+  fill: #fff;
+}
+.duration {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(20, 20, 22, 0.72);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.tile.gone .thumb img {
+  opacity: 0.25;
+}
+.missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.missing b {
+  font-size: 13px;
+  color: var(--text);
+}
+.undo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.undo button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #64b1ff;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
 }
 .meta {
   padding: 6px 9px 7px;

@@ -117,6 +117,10 @@ The core module implements these calls for all modules.
 - `library:update-image({ id, data, baseVersion })` returns `{ id, version } | null`.
   It replaces the image if the base version matches. Otherwise it creates a new library item
   and notifies the user. The result identifies the item and version to use for the next save.
+- `library:list({ query, kind })` takes `all`, `screenshots`, or `recordings` as `kind`.
+  `library:delete(ids)` hides items and returns `{ batch, count, videosKept, ms } | null`.
+  `library:undo-delete(batch)` returns the number of restored items, or 0 when it is too late.
+  `library:open` and `library:reveal` return false if a recording's video file is missing.
 - To open the editor, call `ctx.modules.editor.openEditor(...)` from the main process.
   There is no `editor:open` IPC channel.
 
@@ -302,6 +306,14 @@ shutdown()
   settings. If deletion queues during replacement, remove the image and thumbnail after the
   replacement finishes. Background text recognition keeps one pending timer and the
   latest queued revision per item.
+- Deleting a library item marks it `deleted` in the index and hides it. Its files are removed
+  after about 8 seconds, when the library window closes, on quit, or on the next start.
+  Until then the item stays in the index, so orphan recovery cannot bring it back. An editor
+  can still update a hidden item for Undo, but a stale save does not create a copy.
+- A recording is a library entry with `video`, the path of the user's file, and a poster in
+  `id.thumb.jpg`. Its `id.png` never exists. Kadr never copies or deletes the video through
+  the library. Image-only operations must reject entries with `video`. Library failures must
+  not affect saving a recording.
 - Before stream-copying an export, check the codec of every selected audio track. When both
   labelled Kadr audio sources are kept in a video export, preserve the default mix and both
   labelled source tracks.

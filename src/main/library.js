@@ -1,12 +1,14 @@
 'use strict';
-// Screenshot library: every capture is kept (if enabled) with a thumbnail and
-// recognised text for search.
+// Library: every screenshot is kept (if enabled) with a thumbnail and recognised text
+// for search. Recordings are entries that point to the video in the user's folder.
 
 const fs = require('fs');
 const { readJson, writeJson, writeFileAtomic, writeFileAtomicSync } = require('./atomic-file');
 const path = require('path');
 const { nativeImage, shell, screen } = require('electron');
 const clip = require('./clip');
+const ffmpeg = require('./ffmpeg');
+const { VIDEO_EXT_SET } = require('./media-types');
 const ctx = require('./context');
 const { toBuffer, startDrag } = require('./basics');
 
@@ -20,19 +22,31 @@ let ocrTimer = null;
 let ocrRunning = false;
 const pendingOperations = new Set();
 let mutationVersion = 0;
+// Deleted items stay in `items` (and in the index) with a `deleted` time until their
+// files are gone, so neither a crash nor the orphan recovery in load() brings them back.
+const UNDO_MS = 8000;
+const undoBatches = new Map(); // batch id → { ids, timer }
+let missing = new Set(); // ids of recordings whose video was moved or deleted
+let checkingFiles = false;
+let checkAgain = false;
 
 const updateChains = new Map();
 let saveChain = Promise.resolve();
 // Index paths must identify the item's own generated files. A malformed thumb
 // must never alias an original PNG or the index during repair/deletion.
+// Recordings keep the same shape (their id.png never exists) plus `video`, the path of
+// the user's file: versions without recordings accept the index and skip these entries.
 const validItems = (data) => Array.isArray(data) && data.every((it) => it &&
   typeof it.id === 'string' && /^[a-z0-9-]+$/i.test(it.id) &&
-  it.file === `${it.id}.png` && it.thumb === `${it.id}.thumb.jpg`);
+  it.file === `${it.id}.png` && it.thumb === `${it.id}.thumb.jpg` &&
+  (it.video === undefined || (typeof it.video === 'string' && path.isAbsolute(it.video) &&
+    VIDEO_EXT_SET.has(path.extname(it.video).toLowerCase()))));
 
 function load() {
   const loaded = readJson(indexFile, validItems);
-  items = (loaded.data || []).filter((it) => fs.existsSync(path.join(dir, it.file)));
+  items = (loaded.data || []).filter((it) => (it.deleted ? !finishDelete(it) : it.video || fs.existsSync(path.join(dir, it.file))));
   for (const it of items) {
+    if (it.video || it.deleted) continue;
     const thumb = path.join(dir, it.thumb);
     if (it.updating || !fs.existsSync(thumb)) {
       if (it.updating) it.text = '';
@@ -69,6 +83,17 @@ function load() {
   }
 }
 
+// A deletion that the previous run did not finish. Returns false if a file is still there.
+function finishDelete(it) {
+  try {
+    for (const f of [it.file, it.thumb]) fs.rmSync(path.join(dir, f), { force: true });
+    return true;
+  } catch (e) {
+    console.warn('[library] cannot remove a deleted item yet', e.message);
+    return false;
+  }
+}
+
 function flush() {
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -86,6 +111,7 @@ function trackOperation(job) {
 }
 // OCR stays in the background: quitting must never start or await native recognition.
 async function flushForQuit() {
+  await purgeDeleted();
   for (;;) {
     if (pendingOperations.size) {
       await Promise.all([...pendingOperations]);
@@ -113,11 +139,13 @@ function makeThumb(img) {
 }
 
 function publicItem(it) {
+  const thumbUrl = `${ctx.dataUrl(path.join(dir, it.thumb))}?v=${it.version || 0}`;
+  if (it.video) return { ...it, path: it.video, name: path.basename(it.video), thumbUrl, missing: missing.has(it.id) };
   return {
     ...it,
     path: path.join(dir, it.file),
     url: `${ctx.dataUrl(path.join(dir, it.file))}?v=${it.version || 0}`,
-    thumbUrl: `${ctx.dataUrl(path.join(dir, it.thumb))}?v=${it.version || 0}`,
+    thumbUrl,
   };
 }
 
@@ -134,24 +162,94 @@ function mutateItem(id, task) {
   job.finally(() => { if (updateChains.get(id) === job) updateChains.delete(id); }).catch(() => {});
   return trackOperation(job);
 }
+// A full disk must not stop a deletion: it is what frees the space.
+const flushSafe = () => flush().catch((e) => console.error('[library] save failed', e));
+
+// Hide items at once. Their files stay until removeIds().
+async function markDeleted(list) {
+  for (const it of list) {
+    it.deleted = Date.now();
+    ocrQueue.delete(it.id);
+  }
+  broadcast();
+  await flushSafe();
+}
+
 async function removeIds(ids) {
-  await Promise.all([...new Set(ids)].map((id) => mutateItem(id, async () => {
-    const it = items.find((x) => x.id === id);
-    if (!it) return;
+  const wanted = new Set(ids);
+  const doomed = items.filter((it) => wanted.has(it.id));
+  if (!doomed.length) return;
+  const visible = doomed.filter((it) => !it.deleted);
+  if (visible.length) await markDeleted(visible);
+  await Promise.all(doomed.map((it) => mutateItem(it.id, async () => {
     it.version = (it.version || 0) + 1;
-    ocrQueue.delete(id);
-    await removeFiles(it);
+    try {
+      await removeFiles(it);
+    } catch (e) {
+      console.warn('[library] cannot remove files, will retry on next start', e.message);
+      return;
+    }
     items = items.filter((x) => x !== it);
   })));
-  await flush();
+  await flushSafe();
+}
+
+// ---- Deleting with undo ----------------------------------------------------
+
+async function deleteWithUndo(ids) {
+  const wanted = new Set([].concat(ids));
+  const list = items.filter((it) => !it.deleted && wanted.has(it.id));
+  if (!list.length) return null;
+  const batch = ctx.newId();
+  // A little longer than the toast, so that a last-moment click still works.
+  const timer = setTimeout(() => purgeDeleted(batch), UNDO_MS + 500);
+  undoBatches.set(batch, { ids: list.map((it) => it.id), timer });
+  const result = { batch, count: list.length, videosKept: list.some((it) => it.video && !missing.has(it.id)), ms: UNDO_MS };
+  await trackOperation(markDeleted(list));
+  return result;
+}
+
+// Returns the number of restored items: 0 when it is too late.
+async function undoDelete(batch) {
+  const entry = undoBatches.get(batch);
+  if (!entry) return 0;
+  clearTimeout(entry.timer);
+  undoBatches.delete(batch);
+  const list = items.filter((it) => it.deleted && entry.ids.includes(it.id));
+  for (const it of list) {
+    delete it.deleted;
+    if (!it.text) queueOcr(it.id);
+  }
   broadcast();
+  await trackOperation(flushSafe());
+  return list.length;
+}
+
+// Remove the files of one batch, or of every pending deletion.
+function purgeDeleted(batch) {
+  const batches = batch ? [batch] : [...undoBatches.keys()];
+  const ids = batches.flatMap((key) => {
+    const entry = undoBatches.get(key);
+    clearTimeout(entry?.timer);
+    undoBatches.delete(key);
+    return entry?.ids || [];
+  });
+  return ids.length ? trackOperation(removeIds(ids)) : Promise.resolve();
+}
+
+function clearAll() {
+  const ids = items.map((it) => it.id);
+  for (const { timer } of undoBatches.values()) clearTimeout(timer);
+  undoBatches.clear();
+  return removeIds(ids);
 }
 
 async function prune(protectedId) {
   const { maxItems, keepDays } = ctx.settings.get('library');
   const now = Date.now();
-  const candidates = items.filter((it) => it.id !== protectedId);
-  const reserved = items.length - candidates.length;
+  const kept = items.filter((it) => !it.deleted);
+  const candidates = kept.filter((it) => it.id !== protectedId);
+  const reserved = kept.length - candidates.length;
   const drop = [];
   candidates.forEach((it, i) => {
     const tooOld = keepDays > 0 && now - it.created > keepDays * 86400000;
@@ -221,13 +319,105 @@ async function addCapture(pngData, meta = {}, { id = ctx.newId(), protectedId } 
   return { id, path: path.join(dir, it.file) };
 }
 
+// ---- Recordings --------------------------------------------------------------
+
+// Draw the thumbnail from a frame near the start (the very first one is often blank).
+async function makePoster(file, it) {
+  const thumb = path.join(dir, it.thumb);
+  const png = path.join(ctx.paths.tmp, `poster-${it.id}.png`);
+  try {
+    // After a replaced export the old frame may show what the user has cut out.
+    await fs.promises.rm(thumb, { force: true });
+    const at = Math.min(1000, (it.durationMs || 0) / 2) / 1000;
+    await ffmpeg.run(['-ss', at.toFixed(3), '-i', file, '-frames:v', '1', '-vf', "scale='min(480,iw)':-2", png],
+      { signal: AbortSignal.timeout(10000) });
+    const img = nativeImage.createFromPath(png);
+    if (!img.isEmpty()) await writeFileAtomic(thumb, makeThumb(img));
+  } catch (e) {
+    console.warn('[library] no poster for a recording', e.message);
+  } finally {
+    await fs.promises.unlink(png).catch(() => {});
+  }
+}
+
+const videoInfo = ({ width, height, durationMs } = {}) => ({ width: width || 0, height: height || 0, durationMs: durationMs || 0 });
+
+// Add an entry for a saved recording. The video itself is never copied, moved or deleted.
+function addRecording(file, info) {
+  if (!ctx.settings.get('library.enabled')) return Promise.resolve(null);
+  return trackOperation(addVideo(path.resolve(file), info));
+}
+async function addVideo(video, info) {
+  const id = ctx.newId();
+  const it = {
+    id,
+    file: `${id}.png`,
+    thumb: `${id}.thumb.jpg`,
+    video,
+    created: Date.now(),
+    ...videoInfo(info),
+    source: 'recording',
+    text: '',
+    version: 0,
+  };
+  await makePoster(video, it);
+  // An older entry for the same path pointed to a file that has since been replaced.
+  await removeIds(items.filter((x) => x.video === video).map((x) => x.id));
+  items.unshift(it);
+  await prune();
+  save();
+  broadcast();
+  return { id };
+}
+
+// The video editor replaced the file in place.
+function refreshRecording(file, info) {
+  const it = items.find((x) => x.video === path.resolve(file));
+  if (!it) return Promise.resolve();
+  return mutateItem(it.id, async () => {
+    Object.assign(it, videoInfo(info), { version: (it.version || 0) + 1 });
+    await makePoster(it.video, it);
+    save();
+    broadcast();
+  });
+}
+
+const isFile = (file) => fs.promises.stat(file).then((st) => st.isFile(), () => false);
+
+// In the background: a disconnected network disk must not block the list.
+async function checkFiles() {
+  checkAgain = true; // a check that is already running may have passed the changed file
+  if (checkingFiles) return;
+  checkingFiles = true;
+  while (checkAgain) {
+    checkAgain = false;
+    const gone = new Set();
+    for (const it of items) if (it.video && !it.deleted && !(await isFile(it.video))) gone.add(it.id);
+    const changed = gone.size !== missing.size || [...gone].some((id) => !missing.has(id));
+    missing = gone;
+    if (changed) broadcast();
+  }
+  checkingFiles = false;
+}
+
+// Returns whether the video was there to act on.
+async function withVideo(it, action) {
+  if (await isFile(it.video)) {
+    await action();
+    return true;
+  }
+  checkFiles();
+  return false;
+}
+
 function updateImage(id, pngData, baseVersion) {
   return mutateItem(id, () => replaceImage(id, pngData, baseVersion));
 }
 async function replaceImage(id, pngData, baseVersion) {
   const it = items.find((x) => x.id === id);
-  if (!it) return null;
-  if ((it.version || 0) !== baseVersion) return { conflict: true, item: it };
+  if (!it || it.video) return null;
+  // Edits of an item that waits for its deletion are kept for Undo, but never fork a copy.
+  if ((it.version || 0) !== baseVersion) return it.deleted ? null : { conflict: true, item: it };
   const png = toBuffer(pngData);
   const img = nativeImage.createFromBuffer(png);
   if (img.isEmpty()) throw new Error('invalid image');
@@ -267,7 +457,7 @@ async function saveEditedImage(e, { id, data, baseVersion }) {
 function queueOcr(id) {
   if (!ctx.modules.native?.capabilities?.().ocr) return;
   const it = items.find((x) => x.id === id);
-  if (!it || it.updating) return;
+  if (!it || it.updating || it.video || it.deleted) return;
   ocrQueue.set(id, it.version || 0);
   // Not right away: a new capture is opening in the editor, let it have the CPU first.
   if (!ocrRunning && !ocrTimer) ocrTimer = setTimeout(() => { ocrTimer = null; return runOcrQueue(); }, 1500);
@@ -281,7 +471,7 @@ async function runOcrQueue() {
     const [id, version] = ocrQueue.entries().next().value;
     ocrQueue.delete(id);
     const it = items.find((x) => x.id === id);
-    if (!it || it.updating || (it.version || 0) !== version) continue;
+    if (!it || it.updating || it.deleted || (it.version || 0) !== version) continue;
     try {
       const png = await fs.promises.readFile(path.join(dir, it.file));
       const res = await ctx.modules.native.ocr(png, { languages: ['ru-RU', 'en-US'], fast: true });
@@ -304,13 +494,18 @@ function matches(it, words) {
   if (!words.length) return true;
   const d = new Date(it.created);
   const dates = Number.isNaN(d.getTime()) ? ['Invalid Date'] : searchDateFormats.map((format) => format.format(d));
-  const hay = [it.text, it.appName, it.windowTitle, it.source, ...dates, `${it.width}x${it.height}`].join('\n').toLowerCase();
+  const hay = [it.text, it.appName, it.windowTitle, it.source, it.video && path.basename(it.video), ...dates, `${it.width}x${it.height}`].join('\n').toLowerCase();
   return words.every((word) => hay.includes(word));
 }
 
 function byId(id) {
-  const it = items.find((x) => x.id === id);
+  const it = items.find((x) => x.id === id && !x.deleted);
   if (!it) throw new Error('not found');
+  return it;
+}
+function imageById(id) {
+  const it = byId(id);
+  if (it.video) throw new Error('not an image');
   return it;
 }
 
@@ -334,6 +529,8 @@ function openWindow() {
     title: ctx.t('library.title'),
     titleBarStyle: ctx.isMac ? 'hiddenInset' : 'default',
   });
+  win.on('focus', checkFiles);
+  win.on('closed', () => purgeDeleted());
   win.once('ready-to-show', () => {
     win.show();
     if (ctx.isMac) require('electron').app.focus({ steal: true });
@@ -345,13 +542,16 @@ function register() {
   load();
   save();
 
-  ctx.handle('library:list', (e, { query = '' } = {}) => {
+  ctx.handle('library:list', (e, { query = '', kind = 'all' } = {}) => {
+    checkFiles();
     const words = query ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
-    return items.filter((it) => matches(it, words)).map(publicItem);
+    return items.filter((it) => !it.deleted && (kind === 'all' || (kind === 'recordings') === !!it.video) && matches(it, words)).map(publicItem);
   });
   // Replacement reserves the next version before writing pixels. Open after it finishes.
+  // For recordings, open and reveal return false when the video is no longer there.
   ctx.handle('library:open', (e, id) => mutateItem(id, () => {
     const it = byId(id);
+    if (it.video) return withVideo(it, () => ctx.modules.recording?.openVideoEditor(it.video));
     ctx.modules.editor?.openEditor({
       imagePath: path.join(dir, it.file),
       scale: it.scale,
@@ -362,23 +562,29 @@ function register() {
     });
   }));
   ctx.handle('library:copy', (e, id) => {
-    const it = byId(id);
+    const it = imageById(id);
     return clip.writeImage(path.join(dir, it.file));
   });
-  ctx.handle('library:reveal', (e, id) => shell.showItemInFolder(path.join(dir, byId(id).file)));
-  ctx.handle('library:pin', async (e, id) => {
+  ctx.handle('library:reveal', (e, id) => {
     const it = byId(id);
+    if (it.video) return withVideo(it, () => shell.showItemInFolder(it.video));
+    shell.showItemInFolder(path.join(dir, it.file));
+  });
+  ctx.handle('library:pin', async (e, id) => {
+    const it = imageById(id);
     const data = await fs.promises.readFile(path.join(dir, it.file));
     ctx.modules.pin?.create({ data, scale: it.scale });
   });
-  ctx.handle('library:delete', (e, ids) => removeIds([].concat(ids)));
-  ctx.handle('library:clear', () => removeIds(items.map((it) => it.id)));
+  ctx.handle('library:delete', (e, ids) => deleteWithUndo(ids));
+  ctx.handle('library:undo-delete', (e, batch) => undoDelete(batch));
+  ctx.handle('library:clear', clearAll);
   ctx.handle('library:update-image', saveEditedImage);
   ctx.on('library:start-drag', (e, id) => {
     try {
       const it = byId(id);
+      if (it.video && !fs.existsSync(it.video)) return void checkFiles();
       startDrag(e.sender, {
-        copyFrom: path.join(dir, it.file),
+        ...(it.video ? { file: it.video } : { copyFrom: path.join(dir, it.file) }),
         iconPath: path.join(dir, it.thumb),
       });
     } catch (err) {
@@ -387,4 +593,4 @@ function register() {
   });
 }
 
-module.exports = { register, add, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };
+module.exports = { register, add, addRecording, refreshRecording, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };

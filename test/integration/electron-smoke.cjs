@@ -116,6 +116,42 @@ async function editorRegressions(png, prepared) {
   console.log('PASS stale library save forks once, dirty capture/library close asks, Esc copies and closes');
 }
 
+async function libraryRecordings(clip) {
+  const video = path.join(tmp, 'Synthetic recording.mp4');
+  fs.copyFileSync(clip, video);
+  const original = fs.readFileSync(video);
+  ctx.settings.set({ library: { enabled: true } });
+  const library = ctx.modules.library.openWindow();
+  const js = (code) => library.webContents.executeJavaScript(code);
+  try {
+    const { id } = await ctx.modules.library.addRecording(video, await ctx.modules.recording._dev.probe(video));
+    await js(`document.querySelector('[data-kind="recordings"]').click()`);
+    await until(library, `document.querySelectorAll('.tile').length === 1 && document.querySelector('.thumb img')?.naturalWidth === 160`);
+    assert.equal(await js(`document.querySelector('.duration').textContent`), '0:02');
+    assert.equal(await js(`document.querySelectorAll('.tile .play').length`), 1);
+    for (const channel of ['copy', 'pin']) assert(await js(`kadr.invoke('library:${channel}', '${id}').then(() => false, () => true)`));
+
+    await js(`document.querySelector('.tile').click()`);
+    const key = (init) => js(`dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify(init)}))`);
+    await key({ key: 'Backspace' });
+    await until(library, `!document.querySelector('.tile') && !!document.querySelector('.undo button')`);
+    await key({ key: 'я', code: 'KeyZ', metaKey: true });
+    await until(library, `document.querySelectorAll('.tile').length === 1`);
+
+    assert.equal(await js(`kadr.invoke('library:open', '${id}')`), true);
+    const editors = [...ctx.registry.values()].filter((r) => r.page === 'recorder/editor' && r.params.file === video);
+    assert.equal(editors.length, 1);
+    editors[0].win.destroy();
+    assert.deepEqual(fs.readFileSync(video), original);
+    fs.unlinkSync(video);
+    assert.equal(await js(`kadr.invoke('library:open', '${id}')`), false);
+    await until(library, `!!document.querySelector('.tile.gone .missing')`);
+  } finally {
+    ctx.settings.set({ library: { enabled: false } });
+  }
+  console.log('PASS recording in the library: poster, filter, undo, open, missing file');
+}
+
 async function recordingResolution() {
   const recorder = ctx.modules.recording;
   Object.assign(recorder._dev.options, {
@@ -309,7 +345,7 @@ app.whenReady().then(async () => {
   assert.equal(range[0], 206); assert.equal(range[1], 20); assert(range[2].startsWith('bytes 10-29/'));
   console.log('PASS video editor playback and byte-range seek response');
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), recordingResolution, resetHotkeys]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, resetHotkeys]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

@@ -877,10 +877,21 @@ async function announce(file, { raw = false, recovered = false, note = null } = 
   const size = (await fs.promises.stat(file).catch(() => null))?.size || 0;
   const title = raw ? t('recorder.notify.rawSaved') : recovered ? t('recorder.notify.recovered') : t(note || 'recorder.notify.saved');
   ctx.notify(title, raw ? t('recorder.notify.rawSavedBody', { name }) : name, { onClick: () => shell.showItemInFolder(file) });
+  addToLibrary(file, info);
   const after = ctx.settings.get('recording.afterRecording');
   if (after === 'reveal') shell.showItemInFolder(file);
   else if (after !== 'none') editor.openVideoEditor(file, { raw });
   return { path: file, raw, size, ...info };
+}
+
+// The video is already saved: a library failure must not reach the caller.
+async function addToLibrary(file, info) {
+  try {
+    const library = ctx.modules.library;
+    if (library?.addRecording) await library.addRecording(file, info || (await post.probe(file).catch(() => ({}))));
+  } catch (err) {
+    console.warn('[recorder] could not add the recording to the library', err);
+  }
 }
 
 // Leftovers from a crash: remux readable raw recordings into the save folder.
@@ -911,11 +922,14 @@ async function recoverLeftovers() {
       await post.finalize({ input: f, output: tmp });
       const file = await post.moveFile(tmp, saveTarget(m[1], suffix));
       await unlinkQuiet(f);
+      addToLibrary(file);
       ctx.notify(t('recorder.notify.recovered'), path.basename(file), { onClick: () => shell.showItemInFolder(file) });
     } catch (err) {
       console.warn('[recorder] could not remux a leftover recording, keeping it raw', err.message);
       const file = await post.moveFile(f, saveTarget(m[1], suffix)).catch(() => null);
-      if (file) ctx.notify(t('recorder.notify.recovered'), path.basename(file), { onClick: () => shell.showItemInFolder(file) });
+      if (!file) continue;
+      addToLibrary(file);
+      ctx.notify(t('recorder.notify.recovered'), path.basename(file), { onClick: () => shell.showItemInFolder(file) });
     }
   }
 }

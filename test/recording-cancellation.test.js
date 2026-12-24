@@ -97,7 +97,7 @@ async function editorHarness(stage) {
     } }, shell: { trashItem: async (file) => { await pause('delete'); files.delete(file); } } },
     '../context': {
       t: (k) => k, handle: (k, fn) => { handlers[k] = fn; }, grantPath: () => {}, assertPath: (_, file) => file,
-      uniquePath: () => path.join(syntheticDir, 'new.mp4'), paths: { tmp: syntheticDir }, newId: () => 'id',
+      uniquePath: () => path.join(syntheticDir, 'new.mp4'), paths: { tmp: syntheticDir }, newId: () => 'id', modules: {},
     },
     '../ffmpeg': { parseTime: () => null, run: async (args) => {
       runs++; files.set(args.at(-1), 'exported'); await pause('encode');
@@ -137,7 +137,7 @@ for (const hardLinks of [true, false]) {
     const editor = load('src/main/recording/editor.js', {
       fs: fileSystem, electron: {},
       '../context': {
-        t: () => '(edited)', paths: { tmp: dir }, newId: () => String(++id), grantPath() {},
+        t: () => '(edited)', paths: { tmp: dir }, newId: () => String(++id), grantPath() {}, modules: {},
         handle: (key, fn) => { handlers[key] = fn; },
         uniquePath: (folder, base, ext) => path.join(folder, `${base}.${ext}`),
       },
