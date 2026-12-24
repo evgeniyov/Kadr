@@ -343,6 +343,12 @@ function renderVideo() {
     cursor.dataset.tip = t('recorder.options.cursorAlways');
     cursor.dataset.tipPos = 'top';
   }
+  const clicks = row('click', t('recorder.options.clicks'), toggle(info.highlightClicks && s.highlightClicks, set('highlightClicks'), { disabled: !info.highlightClicks }));
+  if (!info.highlightClicks) {
+    clicks.classList.add('disabled', 'long-tip');
+    clicks.dataset.tip = t('recorder.options.clicksUnsupported');
+    clicks.dataset.tipPos = 'top';
+  }
   $('#video').replaceChildren(
     el('div.group-title', t('recorder.options.title')),
     row('film', t('recorder.options.format'), seg(RECORDING_FORMATS, s.format, set('format'))),
@@ -359,6 +365,7 @@ function renderVideo() {
       ),
     ),
     cursor,
+    clicks,
   );
 }
 
@@ -516,6 +523,7 @@ async function start(overrides = {}) {
     resolution: s.resolution,
     quality: s.quality,
     countdown: s.countdown,
+    highlightClicks: s.highlightClicks,
     mic: s.mic,
     micDeviceId: s.micDeviceId,
     systemAudio: info.systemAudio.supported && s.systemAudio,

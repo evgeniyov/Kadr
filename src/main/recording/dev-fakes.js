@@ -35,4 +35,17 @@ function fakeSystemAudio({ delayMs = 250 } = {}) {
   };
 }
 
-module.exports = { fakeSystemAudio };
+// Mimics ctx.modules.native.mouseClicks: a test script "clicks" with emit({ x, y, window? }).
+function fakeMouseClicks() {
+  return {
+    emit() {},
+    async start(target, onClick) {
+      this.emit = onClick;
+    },
+    async stop() {
+      this.emit = () => {};
+    },
+  };
+}
+
+module.exports = { fakeSystemAudio, fakeMouseClicks };

@@ -92,6 +92,14 @@ function systemAudioSupport() {
   return { supported: false, reason: 'recorder.audio.systemUnsupported' };
 }
 
+function clicksSupported() {
+  try {
+    return !!ctx.modules.native?.capabilities?.()?.mouseClicks;
+  } catch {
+    return false;
+  }
+}
+
 function permissions() {
   const out = { screen: 'granted', microphone: 'granted' };
   try {
@@ -226,6 +234,7 @@ function readOptions(input) {
     fps: [24, 30, 60].includes(fps) ? fps : 30,
     format: pick('format') === 'webm' ? 'webm' : 'mp4',
     resolution: enc.recordingResolution(pick('resolution')),
+    highlightClicks: !!pick('highlightClicks'),
     quality: ['low', 'medium', 'high', 'max'].includes(pick('quality')) ? pick('quality') : 'high',
     countdown: clamp(Math.round(Number(pick('countdown')) || 0), 0, 10),
     mic: !!pick('mic'),
@@ -238,6 +247,7 @@ function readOptions(input) {
     testFail: isDev ? input.testFail || devOptions.testFail || null : null,
     testDisplay: isDev ? input.testDisplay || null : null,
     testEndAfterMs: isDev ? input.testEndAfterMs || 0 : 0,
+    testStillAfterMs: isDev ? input.testStillAfterMs || 0 : 0,
   };
 }
 
@@ -321,14 +331,16 @@ function workerParams(s) {
     sourceId: target.sourceId,
     test: opts.test,
     testEndAfterMs: opts.testEndAfterMs,
+    testStillAfterMs: opts.testStillAfterMs,
     testFail: opts.test ? opts.testFail : null,
-    display: { width: d.width, height: d.height, scaleFactor: sf },
+    display: { x: target.display.bounds.x, y: target.display.bounds.y, width: d.width, height: d.height, scaleFactor: sf },
     crop: target.mode === 'region' ? { x: target.region.x, y: target.region.y, width: target.region.width, height: target.region.height } : null,
     capture: { maxWidth: px(pw * k), maxHeight: px(ph * k) },
     fps: opts.fps,
     format: opts.format,
     resolution: opts.resolution,
     quality: opts.quality,
+    highlightClicks: opts.highlightClicks,
     mic: { enabled: opts.mic, deviceId: opts.micDeviceId, volume: opts.micVolume },
     loopback: opts.systemAudio && s.audioVia === 'loopback',
     systemVolume: opts.systemVolume,
@@ -354,6 +366,7 @@ async function startSession(input = {}) {
 
   const audio = systemAudioSupport();
   if (opts.systemAudio && !audio.supported) opts.systemAudio = false;
+  if (!opts.test && !clicksSupported()) opts.highlightClicks = false;
   const s = {
     id: ctx.newId(),
     opts,
@@ -369,6 +382,7 @@ async function startSession(input = {}) {
   };
   // The synthetic test source never touches the real ScreenCaptureKit helper.
   if (opts.test && s.audioVia === 'native') s.fakeAudio = fakes.fakeSystemAudio();
+  if (opts.test && opts.highlightClicks) s.fakeClicks = fakes.fakeMouseClicks();
   rec = s;
   setStatus('countdown');
   try {
@@ -510,6 +524,7 @@ async function beginRecording(s) {
     s.powerId = null;
   }
   showRecordingUi(s);
+  if (s.opts.highlightClicks) startClicks(s);
   s.tick = setInterval(emitState, 1000);
   setStatus('recording');
 }
@@ -538,6 +553,7 @@ function showRecordingUi(s) {
 function hideRecordingUi(s, { keepControls = false } = {}) {
   clearInterval(s.tick);
   s.tick = null;
+  stopClicks(s);
   if (s.powerId != null) {
     try {
       powerSaveBlocker.stop(s.powerId);
@@ -552,6 +568,31 @@ function hideRecordingUi(s, { keepControls = false } = {}) {
     ui.closeWindow(s.controls);
     s.controls = null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Mouse click rings
+// ---------------------------------------------------------------------------
+
+// Clicks come from the native helper (or a dev fake for tests); the worker draws them.
+const clicksApi = (s) => s.fakeClicks || ctx.modules.native.mouseClicks;
+
+function startClicks(s) {
+  const windowId = s.target.mode === 'window' ? Number(/^window:(\d+):/.exec(s.target.sourceId)?.[1]) || null : null;
+  // Rings are an extra: the recording neither waits for the listener nor ends with it.
+  s.clicks = clicksApi(s)
+    .start({ windowId }, (click) => onClick(s, click))
+    .catch((err) => console.warn('[recorder] mouse clicks are not highlighted', err));
+}
+
+function stopClicks(s) {
+  if (s.clicks) s.clicksStopped ??= s.clicks.then(() => clicksApi(s).stop()).catch((err) => console.warn('[recorder] mouse clicks', err));
+  return s.clicksStopped;
+}
+
+function onClick(s, click) {
+  if (s.phase !== 'recording' || ui.overControls(s.controls, click)) return;
+  sendWorker(s, 'click', { click });
 }
 
 // ---------------------------------------------------------------------------
@@ -761,6 +802,7 @@ async function releaseSession(s, { deleteFiles = false } = {}) {
   // Native start may still be in flight when Escape is pressed. Wait for its
   // result before stopping it, and keep the session busy until it is released.
   await s.audioStart?.catch(() => {});
+  await stopClicks(s);
   let sysResult = null;
   if (s.sysStarted) {
     s.sysStarted = false;
@@ -958,6 +1000,7 @@ function register() {
       platform: process.platform,
       systemAudio: systemAudioSupport(),
       cursorControl: false, // Chromium desktop capture always composites the cursor
+      highlightClicks: clicksSupported(),
       permissions: (isDev && devOptions.permissions) || permissions(),
       lastRegion: regionInfo(validRegion(ctx.settings.get('recording.lastRegion'))),
       hotkeys: { record: hk.record || '', recordStop: hk.recordStop || '' },
