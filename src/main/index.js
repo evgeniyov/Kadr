@@ -5,6 +5,7 @@ const { app, session, nativeTheme, Menu } = require('electron');
 const path = require('path');
 const protocol = require('./protocol');
 const activate = require('./activate');
+const log = require('./log');
 const security = require('./security');
 const { OPENABLE_RE } = require('./media-types');
 
@@ -15,6 +16,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
   return;
 }
+
+log.start();
 
 // Keep running in the tray when all windows are closed.
 app.on('window-all-closed', () => {});
@@ -138,6 +141,7 @@ async function start() {
 
   const modules = {
     basics: require('./basics'),
+    log,
     permissions: safeRequire('./permissions'),
     native: safeRequire('./native'),
     ocr: safeRequire('./ocr'),

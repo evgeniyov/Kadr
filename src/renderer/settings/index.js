@@ -350,6 +350,7 @@ function updatesGroup() {
   return group(null, [
     el('div.row', el('div.row-label', el('span', t('updates.title')), status), el('div.row-control', open, check)),
     row('updates.auto', toggle('updates.auto'), 'updates.autoHint'),
+    row('settings.log', el('button.btn', { onclick: () => kadr.invoke('app:reveal-log') }, t('settings.log.show')), 'settings.logHint'),
   ]);
 }
 
