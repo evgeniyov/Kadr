@@ -6,6 +6,7 @@ function sanitizeSpec(spec = {}) {
   return {
     format: f,
     trim: spec.trim && Number.isFinite(spec.trim.start) && Number.isFinite(spec.trim.end) ? { start: spec.trim.start, end: spec.trim.end } : null,
+    cuts: (Array.isArray(spec.cuts) ? spec.cuts : []).filter((c) => c && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start).map(({ start, end }) => ({ start, end })),
     crop: rect(spec.crop),
     size: spec.size && spec.size.width >= 2 && spec.size.height >= 2 ? { width: plan.even(spec.size.width), height: plan.even(spec.size.height) } : null,
     fps: plan.FPS_OPTIONS.includes(spec.fps) ? spec.fps : null,

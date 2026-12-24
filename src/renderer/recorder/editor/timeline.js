@@ -1,11 +1,15 @@
-// Trim timeline: filmstrip thumbnails, draggable in/out handles, scrubbable playhead.
-const MIN_CLIP = 0.1; // s
+// Trim timeline: filmstrip thumbnails, draggable in/out handles, removed parts, scrubbable playhead.
+import { icon } from '../shared/icons.js';
+import { MIN_CLIP, MIN_CUT } from './edits.mjs';
 
 export class Timeline {
-  constructor(root, { onSeek, onTrim }) {
+  constructor(root, { onSeek, onTrim, onCut, onRestore, onCommit, restoreLabel }) {
     this.root = root;
-    this.onSeek = onSeek;
-    this.onTrim = onTrim;
+    Object.assign(this, { onSeek, onTrim, onCut, onRestore, onCommit, restoreLabel });
+    this.cuts = [];
+    this.cutNodes = [];
+    this.mark = null; // start of a part that is being marked
+    this.dragging = false;
     this.duration = 0;
     this.trim = { start: 0, end: 0 };
     this.time = 0;
@@ -19,7 +23,8 @@ export class Timeline {
     this.hOut = div('handle out');
     this.range.append(this.hIn, this.hOut);
     this.playhead = div('playhead');
-    root.append(this.canvas, this.shadeL, this.shadeR, this.range, this.playhead);
+    this.marked = div('marked');
+    root.append(this.canvas, this.shadeL, this.shadeR, this.range, this.marked, this.playhead);
     root.addEventListener('pointerdown', (e) => this.pointerDown(e));
   }
 
@@ -29,9 +34,12 @@ export class Timeline {
   }
 
   pointerDown(e) {
-    if (!this.duration || e.button !== 0) return;
+    if (!this.duration || e.button !== 0 || e.target.closest('button')) return;
     e.preventDefault();
-    const what = e.target === this.hIn ? 'in' : e.target === this.hOut ? 'out' : 'seek';
+    const edge = e.target.dataset.edge;
+    const index = this.cutNodes.indexOf(e.target.parentNode);
+    const what = edge ? 'cut' : e.target === this.hIn ? 'in' : e.target === this.hOut ? 'out' : 'seek';
+    this.dragging = true;
     this.root.setPointerCapture(e.pointerId);
     this.root.classList.add('dragging');
     const move = (ev) => {
@@ -42,6 +50,11 @@ export class Timeline {
       } else if (what === 'out') {
         this.trim.end = Math.max(t, this.trim.start + MIN_CLIP);
         this.onTrim({ ...this.trim }, this.trim.end);
+      } else if (what === 'cut') {
+        const cut = { ...this.cuts[index] };
+        if (edge === 'start') cut.start = Math.max(this.cuts[index - 1]?.end ?? 0, Math.min(t, cut.end - MIN_CUT));
+        else cut.end = Math.min(this.cuts[index + 1]?.start ?? this.duration, Math.max(t, cut.start + MIN_CUT));
+        this.onCut(index, cut, cut[edge]);
       } else {
         this.onSeek(t);
       }
@@ -49,19 +62,49 @@ export class Timeline {
     };
     const up = () => {
       this.root.removeEventListener('pointermove', move);
+      this.root.removeEventListener('pointerup', up);
+      this.root.removeEventListener('pointercancel', up);
       this.root.classList.remove('dragging');
+      this.dragging = false;
+      if (what !== 'seek') this.onCommit();
     };
     this.root.addEventListener('pointermove', move);
-    this.root.addEventListener('pointerup', up, { once: true });
-    this.root.addEventListener('pointercancel', up, { once: true });
+    this.root.addEventListener('pointerup', up);
+    this.root.addEventListener('pointercancel', up);
     move(e);
   }
 
-  set({ duration, trim, time }) {
+  set({ duration, trim, cuts, mark, time }) {
     if (duration != null) this.duration = duration;
     if (trim) this.trim = { ...trim };
+    if (cuts) this.setCuts(cuts);
+    if (mark !== undefined) this.mark = mark;
     if (time != null) this.time = time;
     this.render();
+  }
+
+  setCuts(cuts) {
+    this.cuts = cuts.map((c) => ({ ...c }));
+    while (this.cutNodes.length > cuts.length) this.cutNodes.pop().remove();
+    while (this.cutNodes.length < cuts.length) {
+      const node = div('cut');
+      const [from, to] = [div('edge start'), div('edge end')];
+      from.dataset.edge = 'start';
+      to.dataset.edge = 'end';
+      const restore = Object.assign(document.createElement('button'), { type: 'button', className: 'restore' });
+      restore.append(icon('close'));
+      restore.addEventListener('click', () => this.onRestore(this.cutNodes.indexOf(node)));
+      node.append(from, to, restore);
+      this.marked.before(node);
+      this.cutNodes.push(node);
+    }
+    this.cutNodes.forEach((node, i) => {
+      const label = this.restoreLabel(cuts[i]);
+      const button = node.lastChild;
+      button.dataset.tip = label;
+      button.dataset.tipPos = 'top';
+      button.setAttribute('aria-label', label);
+    });
   }
 
   render() {
@@ -71,6 +114,13 @@ export class Timeline {
     this.shadeR.style.left = pct(end);
     Object.assign(this.range.style, { left: pct(start), width: `calc(${pct(end - start)})` });
     this.playhead.style.left = pct(this.time);
+    this.cutNodes.forEach((node, i) => {
+      const cut = this.cuts[i];
+      Object.assign(node.style, { left: pct(cut.start), width: pct(cut.end - cut.start) });
+    });
+    const from = Math.min(this.mark ?? 0, this.time);
+    this.marked.classList.toggle('hidden', this.mark == null);
+    Object.assign(this.marked.style, { left: pct(from), width: pct(Math.max(this.mark ?? 0, this.time) - from) });
   }
 
   cancelThumbs() {

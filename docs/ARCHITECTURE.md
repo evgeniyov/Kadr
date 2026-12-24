@@ -228,6 +228,11 @@ The core tray and hotkey modules call these functions and listen to `events`.
   Save to `settings.recording.saveFolder` using `settings.recording.fileNameTemplate`.
   Open the result in the video editor at `recorder/editor`. The editor previews, trims, crops,
   resizes, converts to MP4, WebM, MOV, MKV, GIF, M4A, or MP3, and changes frame rate, mute, or speed.
+  It also removes parts from the middle: `cuts` in the export spec. `keptRanges(src, spec)` in
+  `export-plan.mjs` turns the trim and the cuts into the ranges that stay. One range uses plain
+  `-ss/-t`. Several are joined in a filter graph on a constant frame grid so sound and picture
+  stay equally long. `exportMode` tells whether everything is copied, only the audio is encoded,
+  or the video is encoded too.
   `openVideoEditor(file)` opens an existing video. Choose "Open video..." in the tray menu.
 - During recording, show a small floating control bar with a timer and controls for pause,
   resume, stop, microphone mute, and discard. Draw a click-through dashed frame around the

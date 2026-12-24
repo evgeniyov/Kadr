@@ -10,6 +10,7 @@ const { ffmpegPath } = require('../src/main/ffmpeg');
 const { probe } = require('../src/main/recording/post');
 const { sanitizeSpec } = require('../src/main/recording/export-spec');
 const plan = require('../src/renderer/recorder/shared/export-plan.mjs');
+const { playbackJump } = require('../src/renderer/recorder/editor/edits.mjs');
 
 function section(file, start, end) {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer', file), 'utf8');
@@ -57,9 +58,9 @@ test('trimmed video export keeps all three labelled sources and defaults to the 
 });
 
 test('full video reaches its end while a trimmed clip loops', () => {
-  const S = { dur: 8, trim: { start: 0, end: 8 } };
+  const S = { dur: 8, trim: { start: 0, end: 8 }, cuts: [] };
   const video = { paused: false, currentTime: 7.98 };
-  const context = { S, video };
+  const context = { S, video, plan, playbackJump };
   vm.runInNewContext([
     section('recorder/editor/index.js', 'const trimmed =', 'const cropRect ='),
     section('recorder/editor/index.js', 'function wrapToClip()', 'function tick()'),

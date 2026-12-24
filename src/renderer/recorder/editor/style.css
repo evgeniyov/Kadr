@@ -246,6 +246,42 @@ html:not([data-platform='darwin']) .layout {
   color: var(--text-2);
   padding: 0 4px;
 }
+.time,
+.clip {
+  white-space: nowrap;
+}
+.clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Marking a part: the hint takes the place of the trim buttons. */
+.transport.marking .clip {
+  color: var(--danger);
+}
+.transport.marking :is(#set-in, #set-out, #reset-trim) {
+  display: none;
+}
+@media (max-width: 1000px) {
+  .transport {
+    gap: 5px;
+  }
+  .transport .time {
+    min-width: 0;
+  }
+  .transport .clip {
+    padding: 0;
+  }
+  .transport .spacer {
+    margin-left: -5px;
+  }
+  .transport .btn.sm {
+    padding: 0 7px;
+  }
+  .transport kbd {
+    display: none;
+  }
+}
 .btn.sm {
   height: 26px;
   padding: 0 10px;
@@ -337,6 +373,72 @@ html:not([data-platform='darwin']) .layout {
 .handle.out {
   right: -12px;
   border-radius: 0 6px 6px 0;
+}
+/* removed parts */
+.timeline .cut,
+.timeline .marked {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+}
+.timeline .cut {
+  background: repeating-linear-gradient(-45deg, rgba(255, 69, 58, 0.55) 0 3px, transparent 3px 9px), rgba(28, 16, 17, 0.88);
+}
+.timeline .marked {
+  min-width: 2px;
+  border-left: 2px solid #ff453a;
+  background: rgba(255, 69, 58, 0.45);
+  pointer-events: none;
+}
+.cut .edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(7px, 50%);
+  cursor: ew-resize;
+}
+.cut .edge.start {
+  left: 0;
+  border-left: 2px solid #ff453a;
+}
+.cut .edge.end {
+  right: 0;
+  border-right: 2px solid #ff453a;
+}
+.cut .restore {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: -8px;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: #ff453a;
+  color: #fff;
+  box-shadow: 0 0 0 1.5px var(--bg);
+  cursor: pointer;
+}
+.cut .restore:hover,
+.cut .restore:focus-visible {
+  z-index: 2;
+}
+.cut .restore:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+.cut .restore svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+.timeline .handle {
+  z-index: 1;
 }
 .playhead {
   position: absolute;

@@ -133,6 +133,14 @@ async function publishCopy(tmp, { dir, base, ext }, signal) {
   }
 }
 
+// Dozens of cuts can outgrow the Windows command line: ffmpeg reads a long graph from a file.
+async function graphToFile(args, file) {
+  const i = args.indexOf('-filter_complex') + 1;
+  if (!i || args[i].length < 8000) return args;
+  await fs.promises.writeFile(file, args[i]);
+  return args.with(i - 1, '-/filter_complex').with(i, file);
+}
+
 async function runExport(sender, rawSpec, target) {
   const ed = editorOf(sender);
   if (!ed?.file) return { error: 'gone' };
@@ -141,6 +149,7 @@ async function runExport(sender, rawSpec, target) {
   ed.job = ac;
   let tmp;
   let palette;
+  let graph;
   try {
     const spec = sanitizeSpec(rawSpec);
     const src = await post.probe(ed.file);
@@ -156,12 +165,13 @@ async function runExport(sender, rawSpec, target) {
     const base = dest.copyTo?.base ?? path.basename(dest.final);
     tmp = path.join(dir, `.${base}.kadr-${ctx.newId()}.part.${plan.FORMATS[spec.format].ext}`);
     palette = path.join(ctx.paths.tmp, `palette-${ctx.newId()}.png`);
+    graph = path.join(ctx.paths.tmp, `graph-${ctx.newId()}.txt`);
     const { passes, durationSec, copy } = plan.buildExportArgs(src, spec, ed.file, tmp, { palette });
     for (let i = 0; i < passes.length; i++) {
       // GIF: the palette pass is ~15% of the work.
       const [from, to] = passes.length === 2 ? (i === 0 ? [0, 0.15] : [0.15, 1]) : [0, 1];
       let last = -1;
-      await ffmpeg.run(passes[i], {
+      await ffmpeg.run(await graphToFile(passes[i], graph), {
         signal: ac.signal,
         onStderr: (line) => {
           const sec = ffmpeg.parseTime(line);
@@ -192,7 +202,7 @@ async function runExport(sender, rawSpec, target) {
     console.error('[recorder] export failed', err);
     return { error: 'failed', message: String(err.message || err).slice(0, 300) };
   } finally {
-    await Promise.all([unlinkQuiet(tmp), unlinkQuiet(palette)]);
+    await Promise.all([tmp, palette, graph].map(unlinkQuiet));
     ed.job = null;
   }
 }

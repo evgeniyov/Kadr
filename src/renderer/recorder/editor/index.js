@@ -1,9 +1,10 @@
-// Video editor / exporter: trim, crop, resize, format, fps, quality, speed, mute.
+// Video editor / exporter: trim, remove parts, crop, resize, format, fps, quality, speed, mute.
 // Opened after a recording (as the result window) or for any video file.
 import { initPage, kadr, $, t, el, toast, isMac, formatDuration } from '../../../shared/ui.js';
 import { icon, formatBytes } from '../shared/icons.js';
 import * as plan from '../shared/export-plan.mjs';
 import { Timeline } from './timeline.js';
+import { MIN_CLIP, MIN_CUT, addCut, cutAt, playbackJump, History } from './edits.mjs';
 import { CropTool } from './crop.js';
 
 const { params: P } = await initPage();
@@ -14,6 +15,8 @@ const S = {
   url: null,
   dur: 0,
   trim: { start: 0, end: 0 },
+  cuts: [], // removed parts, [{ start, end }] in order
+  mark: null, // start of a part that is being marked
   cropOn: false,
   crop: null,
   cropAspect: 'free',
@@ -44,6 +47,8 @@ function fmtTime(sec) {
 
 const kind = () => plan.FORMATS[S.format].kind;
 const trimmed = () => S.trim.start > 0.001 || S.trim.end < S.dur - 0.001;
+const keptOf = (trim, cuts) => plan.keptRanges({ durationMs: S.dur * 1000 }, { trim, cuts });
+const kept = () => keptOf(S.trim, S.cuts);
 const cropRect = () => (S.cropOn && kind() !== 'audio' ? S.crop : null);
 const baseSize = () => plan.baseSize(S.src, { crop: cropRect() });
 const outSize = () => plan.presetSize(baseSize(), S.sizePreset, S.custom);
@@ -85,6 +90,7 @@ function spec() {
   return {
     format: S.format,
     trim: trimmed() ? { ...S.trim } : null,
+    cuts: S.cuts,
     crop: cropRect(),
     size: audioOnly ? null : outSize(),
     fps: audioOnly ? null : S.fps,
@@ -101,12 +107,78 @@ function spec() {
 const timeline = new Timeline($('#timeline'), {
   onSeek: (time) => seek(time),
   onTrim: (trim, previewAt) => {
-    S.trim = trim;
-    if (video.paused) seek(previewAt);
-    renderTrim();
-    renderExport();
+    if (setEdits({ trim }) && video.paused) seek(previewAt);
   },
+  onCut: (index, cut, previewAt) => {
+    if (setEdits({ cuts: S.cuts.with(index, cut) }) && video.paused) seek(previewAt);
+  },
+  onRestore: (index) => {
+    setEdits({ cuts: S.cuts.toSpliced(index, 1) });
+    commitEdits();
+  },
+  onCommit: () => commitEdits(),
+  restoreLabel: (cut) => t('recorder.editor.restoreCut', { from: fmtTime(cut.start), to: fmtTime(cut.end) }),
 });
+
+// ---- trim and removed parts -----------------------------------------------------------------
+
+const history = new History();
+const commitEdits = () => history.commit({ trim: S.trim, cuts: S.cuts });
+
+// Applies a trim and/or removed parts unless (almost) nothing would be left of the video.
+function setEdits({ trim = S.trim, cuts = S.cuts }) {
+  const ok = plan.rangesDuration(keptOf(trim, cuts)) >= Math.min(MIN_CLIP, S.dur) - 0.001;
+  if (ok) Object.assign(S, { trim, cuts });
+  timeline.set({ trim: S.trim, cuts: S.cuts });
+  renderTrim();
+  renderExport();
+  return ok;
+}
+
+function resetEdits() {
+  Object.assign(S, { trim: { start: 0, end: S.dur }, cuts: [], mark: null });
+  history.reset({ trim: S.trim, cuts: S.cuts });
+  timeline.set({ duration: S.dur, trim: S.trim, cuts: S.cuts, mark: null });
+}
+
+function stepHistory(redo) {
+  if (timeline.dragging) return;
+  if (S.mark != null) return setMark(null);
+  const state = redo ? history.redo() : history.undo();
+  if (state) setEdits(state);
+}
+
+function setMark(time) {
+  S.mark = time;
+  timeline.set({ mark: time });
+  renderTrim();
+}
+
+// One button and key: mark the start, then remove up to the playhead. On a removed part
+// it brings that part back.
+function cutHere() {
+  const now = video.currentTime;
+  if (!S.dur) return;
+  if (S.mark == null) {
+    const index = cutAt(S.cuts, now);
+    if (index < 0) return setMark(now);
+    setEdits({ cuts: S.cuts.toSpliced(index, 1) });
+    return commitEdits();
+  }
+  const part = { start: Math.min(S.mark, now), end: Math.max(S.mark, now) };
+  if (part.end - part.start >= MIN_CUT && !setEdits({ cuts: addCut(S.cuts, part) })) return toast(t('recorder.editor.cutAll'), 3000);
+  setMark(null);
+  commitEdits();
+}
+
+function renderCutButton() {
+  const state = S.mark != null ? 'cutEnd' : cutAt(S.cuts, video.currentTime) >= 0 ? 'cutRestore' : 'cut';
+  const button = $('#cut');
+  if (button.dataset.state === state) return;
+  button.dataset.state = state;
+  button.replaceChildren(icon(state === 'cutRestore' ? 'refresh' : 'scissors'), el('span', t(`recorder.editor.${state}`)), el('kbd', 'X'));
+  button.dataset.tip = t(`recorder.editor.${state}Tip`);
+}
 
 function seek(time) {
   video.currentTime = Math.max(0, Math.min(S.dur, time));
@@ -116,6 +188,7 @@ function seek(time) {
 function renderTime() {
   $('#time').textContent = `${fmtTime(video.currentTime)} / ${fmtTime(S.dur)}`;
   timeline.set({ time: video.currentTime });
+  renderCutButton();
 }
 
 function renderPlay() {
@@ -126,15 +199,18 @@ function renderPlay() {
 
 function togglePlay() {
   if (video.paused) {
-    if (video.currentTime < S.trim.start - 0.05 || video.currentTime >= S.trim.end - 0.05) video.currentTime = S.trim.start;
+    const ranges = kept();
+    if (video.currentTime < ranges[0].start - 0.05 || video.currentTime >= ranges.at(-1).end - 0.05) video.currentTime = ranges[0].start;
     video.play().catch(() => {});
   } else video.pause();
 }
 
-// Loop inside the selected clip while playing. rAF gives smooth UI; timeupdate/ended
+// Loop inside the selected clip and skip removed parts while playing. rAF gives smooth UI; timeupdate/ended
 // keep the loop working when the window isn't rendering (occluded, other space).
 function wrapToClip() {
-  if (trimmed() && !video.paused && video.currentTime >= S.trim.end - 0.03) video.currentTime = S.trim.start;
+  if (video.paused) return;
+  const to = playbackJump({ kept: kept(), cuts: S.cuts, duration: S.dur }, video.currentTime);
+  if (to != null) video.currentTime = to;
 }
 function tick() {
   wrapToClip();
@@ -145,8 +221,9 @@ function tick() {
 video.addEventListener('play', () => (renderPlay(), requestAnimationFrame(tick)));
 video.addEventListener('timeupdate', wrapToClip);
 video.addEventListener('ended', () => {
-  if (!trimmed()) return renderPlay();
-  video.currentTime = S.trim.start;
+  const to = playbackJump({ kept: kept(), cuts: S.cuts, duration: S.dur }, S.dur);
+  if (to == null) return renderPlay();
+  video.currentTime = to;
   video.play().catch(() => {});
 });
 video.addEventListener('pause', renderPlay);
@@ -157,8 +234,7 @@ video.addEventListener('loadedmetadata', () => {
   video.playbackRate = S.speed;
   if (!S.dur && Number.isFinite(video.duration)) {
     S.dur = video.duration;
-    S.trim = { start: 0, end: S.dur };
-    timeline.set({ duration: S.dur, trim: S.trim });
+    resetEdits();
   }
   layoutCrop();
   renderTime();
@@ -175,22 +251,21 @@ function stageMessage(text) {
 }
 
 function setIn() {
-  S.trim.start = Math.min(video.currentTime, S.trim.end - 0.1);
-  afterTrimChange();
+  setTrim({ ...S.trim, start: Math.min(video.currentTime, S.trim.end - MIN_CLIP) });
 }
 function setOut() {
-  S.trim.end = Math.max(video.currentTime, S.trim.start + 0.1);
-  afterTrimChange();
+  setTrim({ ...S.trim, end: Math.max(video.currentTime, S.trim.start + MIN_CLIP) });
 }
-function afterTrimChange() {
-  timeline.set({ trim: S.trim });
-  renderTrim();
-  renderExport();
+function setTrim(trim) {
+  if (!setEdits({ trim })) return toast(t('recorder.editor.cutAll'), 3000);
+  commitEdits();
 }
 
 function renderTrim() {
-  $('#clip').textContent = t('recorder.editor.selection', { d: fmtTime(S.trim.end - S.trim.start) });
-  $('#reset-trim').disabled = !trimmed();
+  $('#clip').textContent = S.mark != null ? t('recorder.editor.cutHint') : t('recorder.editor.selection', { d: fmtTime(plan.rangesDuration(kept())) });
+  $('.transport').classList.toggle('marking', S.mark != null);
+  $('#reset-trim').disabled = !trimmed() && !S.cuts.length;
+  renderCutButton();
 }
 
 // ---- crop ----------------------------------------------------------------------------------
@@ -366,9 +441,10 @@ function renderOptions() {
     nodes.push(opt('mic', t('recorder.editor.keepMic'), toggle(S.keepMic, (v) => ((S.keepMic = v), audioChanged()))));
     nodes.push(opt('speaker', t('recorder.editor.keepSystem'), toggle(S.keepSystem, (v) => ((S.keepSystem = v), audioChanged()))));
   } else if (k === 'video' && S.src.audio) nodes.push(opt('micOff', t('recorder.editor.mute'), toggle(S.mute, (v) => ((S.mute = v), audioChanged()))));
-  S.preciseShown = trimmed() && plan.canStreamCopy(S.src, spec());
+  const fast = plan.exportMode(S.src, spec(), true);
+  S.preciseShown = trimmed() && fast !== 'encode';
   if (S.preciseShown) {
-    const hint = el('div.hint', t(S.precise ? 'recorder.editor.preciseExact' : 'recorder.editor.preciseFast'));
+    const hint = el('div.hint', t(S.precise ? 'recorder.editor.preciseExact' : fast === 'copy' ? 'recorder.editor.preciseFast' : 'recorder.editor.preciseFastVideo'));
     nodes.push(opt('check', t('recorder.editor.precise'), toggle(S.precise, (v) => ((S.precise = v), renderOptions(), renderExport())), hint));
   }
   $('#options').replaceChildren(...nodes);
@@ -380,13 +456,13 @@ function renderExport() {
   const f = plan.FORMATS[S.format];
   const dur = plan.outputDuration(S.src, sp);
   const size = sp.size ? `${sp.size.width}×${sp.size.height} · ` : '';
-  const mode = plan.willStreamCopy(S.src, sp) ? t('recorder.editor.modeCopy') : t('recorder.editor.modeEncode');
+  const mode = t({ copy: 'recorder.editor.modeCopy', copyVideo: 'recorder.editor.modeCopyVideo', encode: 'recorder.editor.modeEncode' }[plan.exportMode(S.src, sp)]);
   const unavailable = audioExportUnavailable();
   if (unavailable) $('#summary').replaceChildren(t('recorder.editor.selectAudioSource'));
   else $('#summary').replaceChildren(el('b', f.label), ` · ${size}${fmtTime(dur)} · ${mode}`);
   for (const id of ['#export-new', '#export-as']) $(id).disabled = S.exporting || unavailable;
   // The precise-cut option only exists while stream copy is possible: keep it in sync.
-  if (S.preciseShown !== (trimmed() && plan.canStreamCopy(S.src, sp))) renderOptions();
+  if (S.preciseShown !== (trimmed() && plan.exportMode(S.src, sp, true) !== 'encode')) renderOptions();
   const srcExt = S.src.file.split('.').pop().toLowerCase();
   const replace = $('#export-replace');
   const sameFormat = f.ext === srcExt;
@@ -489,7 +565,7 @@ async function doExport(target) {
 async function loadSource(info) {
   S.src = info;
   S.dur = (info.durationMs || 0) / 1000;
-  S.trim = { start: 0, end: S.dur };
+  resetEdits();
   S.crop = null;
   S.cropAspect = 'free';
   S.sizePreset = 'original';
@@ -513,7 +589,7 @@ async function loadSource(info) {
   warn.classList.toggle('hidden', !info.raw);
   if (info.raw) warn.replaceChildren(icon('warning'), el('span', t('recorder.result.rawWarning')));
   $('#done').classList.add('hidden');
-  timeline.set({ duration: S.dur, trim: S.trim, time: 0 });
+  timeline.set({ time: 0 });
   $('#time').textContent = `${fmtTime(0)} / ${fmtTime(S.dur)}`;
   renderTrim();
   renderOptions();
@@ -547,11 +623,13 @@ $('#drop-hint span').textContent = t('recorder.editor.dropHint');
 renderPlay();
 
 $('#play').addEventListener('click', togglePlay);
+$('#cut').addEventListener('click', cutHere);
 $('#set-in').addEventListener('click', setIn);
 $('#set-out').addEventListener('click', setOut);
 $('#reset-trim').addEventListener('click', () => {
-  S.trim = { start: 0, end: S.dur };
-  afterTrimChange();
+  setMark(null);
+  setEdits({ trim: { start: 0, end: S.dur }, cuts: [] });
+  commitEdits();
 });
 $('#open').addEventListener('click', () => kadr.invoke('app:open-path', S.src.file));
 $('#reveal').addEventListener('click', () => kadr.invoke('app:reveal', S.src.file));
@@ -606,22 +684,29 @@ window.addEventListener('drop', async (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches?.('input, select, textarea')) return;
   const mod = isMac ? e.metaKey : e.ctrlKey;
+  // Undo also works while a switch or a list has the focus; number fields keep their own.
+  if (mod && (e.code === 'KeyZ' || e.key?.toLowerCase() === 'z') && !e.target.matches?.('input[type=number]')) {
+    e.preventDefault();
+    return stepHistory(e.shiftKey);
+  }
+  if (e.target.matches?.('input, select, textarea')) return;
   const frame = 1 / (S.src?.fps || 30);
   if (e.key === ' ') {
     e.preventDefault();
     togglePlay();
   } else if (e.key === 'i' || e.key === 'I' || e.code === 'KeyI') setIn();
   else if (e.key === 'o' || e.key === 'O' || e.code === 'KeyO') setOut();
+  else if (!mod && (e.code === 'KeyX' || e.key?.toLowerCase() === 'x')) cutHere();
   else if (e.key === 'ArrowLeft') seek(video.currentTime - (e.shiftKey ? 1 : frame));
   else if (e.key === 'ArrowRight') seek(video.currentTime + (e.shiftKey ? 1 : frame));
-  else if (e.key === 'Home') seek(S.trim.start);
-  else if (e.key === 'End') seek(S.trim.end);
+  else if (e.key === 'Home') seek(kept()[0].start);
+  else if (e.key === 'End') seek(kept().at(-1).end);
   else if (mod && (e.code === 'KeyS' || e.key?.toLowerCase() === 's')) {
     e.preventDefault();
     doExport(e.shiftKey ? 'saveAs' : 'new');
-  } else if (e.key === 'Escape' && !S.exporting) kadr.invoke('win:close');
+  } else if (e.key === 'Escape' && S.mark != null) setMark(null);
+  else if (e.key === 'Escape' && !S.exporting) kadr.invoke('win:close');
 });
 
 let resizeTimer;

@@ -27,6 +27,72 @@ async function until(win, expression) {
   throw new Error(`Renderer timed out: ${expression}`);
 }
 
+// Removes parts of the 2 s clip with the keyboard, undoes, plays over them and exports.
+async function removeParts(win, clip) {
+  const run = (body) => win.webContents.executeJavaScript(`(async () => {
+    const video = document.querySelector('#video');
+    const mod = { [kadr.platform === 'darwin' ? 'metaKey' : 'ctrlKey']: true };
+    const key = (code, more) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code.replace('Key', '').toLowerCase(), ...more }));
+    const go = (time) => { video.currentTime = time; };
+    const cuts = () => [...document.querySelectorAll('.timeline .cut')].map((n) => [n.style.left, n.style.width]);
+    const clip = () => document.querySelector('#clip').textContent.match(/[\\d:.]+$/)?.[0];
+    ${body}
+  })()`);
+  const states = await run(`
+    go(0.4); key('KeyX');
+    const marking = !document.querySelector('.timeline .marked').classList.contains('hidden');
+    go(0.8); key('KeyX');
+    go(1.6); key('KeyX'); go(1.2); key('KeyX');
+    const both = [cuts().length, clip()];
+    key('KeyZ', mod); const undone = [cuts().length, clip()];
+    key('KeyZ', { ...mod, shiftKey: true }); const redone = [cuts().length, clip()];
+    go(0.2); key('KeyI'); const trimmed = clip();
+    key('KeyZ', mod);
+    document.querySelector('.timeline .cut .restore').click(); const restored = [cuts(), clip()];
+    key('KeyZ', mod);
+    go(0); key('KeyX'); go(2); key('KeyX'); const refused = cuts().length;
+    key('Escape', { key: 'Escape' });
+    const cancelled = document.querySelector('.timeline .marked').classList.contains('hidden');
+    return { marking, both, undone, redone, trimmed, restored, refused, cancelled, summary: document.querySelector('#summary').textContent };`);
+  assert.deepEqual({ ...states, summary: undefined }, { marking: true, both: [2, '0:01.20'], undone: [1, '0:01.60'], redone: [2, '0:01.20'],
+    trimmed: '0:01.00', restored: [[['60%', '20%']], '0:01.60'], refused: 2, cancelled: true, summary: undefined });
+  assert(states.summary.includes('0:01.20') && states.summary.includes(ctx.t('recorder.editor.modeEncode')), states.summary);
+
+  const seen = await run(`
+    go(0);
+    const times = [];
+    video.playbackRate = 0.5;
+    await video.play();
+    for (const until = performance.now() + 6000; performance.now() < until && !video.paused; ) {
+      times.push(video.currentTime);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    video.pause();
+    return times;`);
+  // Playback reports time in steps, so a part may show for a moment before it is skipped.
+  const inside = seen.filter((x) => (x > 0.55 && x < 0.79) || (x > 1.35 && x < 1.59));
+  assert.deepEqual(inside, [], 'playback skips removed parts');
+  assert(seen.some((x) => x > 0.8 && x < 1.2) && seen.some((x) => x > 1.6), `playback goes on after them: ${seen.at(-1)}`);
+
+  // Drag the end of the first part from 0.8 s to 1.0 s, then take it back.
+  const [x0, x1, y] = await run(`const r = document.querySelector('.timeline').getBoundingClientRect();
+    return [r.left + r.width * 0.4 - 2, r.left + r.width * 0.5, r.top + r.height / 2].map(Math.round);`);
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: x0, y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: x1, y, button: 'left', modifiers: ['leftButtonDown'] });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: x1, y, button: 'left', clickCount: 1 });
+  await until(win, `!document.querySelector('.timeline').classList.contains('dragging') && Math.abs(parseFloat(document.querySelector('.timeline .cut').style.width) - 30) < 0.5`);
+  assert.equal(await run(`key('KeyZ', mod); return clip();`), '0:01.20', 'one drag is one undo step');
+
+  await run(`key('KeyS', { ...mod, key: 's' });`);
+  await until(win, `!document.querySelector('#done').classList.contains('hidden')`);
+  const file = fs.readdirSync(tmp).find((n) => n.startsWith('fixture (') && n.endsWith('.mp4'));
+  const info = await require('../../src/main/recording/post').probe(path.join(tmp, file));
+  assert.equal(info.durationMs, 1200);
+  assert.deepEqual(fs.readdirSync(tmp).filter((n) => n.includes('.part.')), []);
+  assert(fs.existsSync(clip));
+  console.log('PASS removed parts: keys, undo, restore, skipping playback and export');
+}
+
 async function editorRegressions(png, prepared) {
   const library = ctx.modules.library.openWindow();
   await until(library, '!!window.kadr');
@@ -391,6 +457,7 @@ app.whenReady().then(async () => {
   const range = await videoWin.webContents.executeJavaScript(`(async () => { const v = document.querySelector('video'); const r = await fetch(v.src, { headers: { Range: 'bytes=10-29' } }); return [r.status, (await r.arrayBuffer()).byteLength, r.headers.get('Content-Range')]; })()`);
   assert.equal(range[0], 206); assert.equal(range[1], 20); assert(range[2].startsWith('bytes 10-29/'));
   console.log('PASS video editor playback and byte-range seek response');
+  await removeParts(videoWin, clip);
   const probeErrors = [];
   for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), recordingResolution, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }

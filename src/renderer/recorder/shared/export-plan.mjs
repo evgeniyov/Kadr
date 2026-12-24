@@ -1,8 +1,8 @@
 // Video export planning, shared by the editor UI (to show what will happen) and the
 // main process (which runs ffmpeg). Pure functions, no I/O.
 //
-// src:  { durationMs, width, height, fps, video, audio }   (from ffmpeg probe)
-// spec: { format, trim:{start,end}|null (s), crop:{x,y,width,height}|null (source px),
+// src:  { durationMs, width, height, fps, tbr, video, audio }   (from ffmpeg probe)
+// spec: { format, trim:{start,end}|null (s), cuts:[{start,end}] removed parts (s), crop:{x,y,width,height}|null (source px),
 //         size:{width,height}|null (output px), fps:null|number, quality, mute, speed, precise }
 
 export const FORMATS = {
@@ -61,9 +61,29 @@ export function trimRange(src, spec) {
   return { start, end, total, trimmed: start > 0.001 || end < total - 0.001 };
 }
 
-export function outputDuration(src, spec) {
+// Parts of the source that stay, in order: the trim range minus the removed parts.
+export function keptRanges(src, spec) {
   const { start, end } = trimRange(src, spec);
-  return (end - start) / (spec.speed || 1);
+  const kept = [];
+  let from = start;
+  for (const cut of [...(spec.cuts || [])].sort((a, b) => a.start - b.start)) {
+    if (cut.end <= from || cut.start >= end) continue;
+    if (cut.start > from) kept.push({ start: from, end: cut.start });
+    from = Math.max(from, cut.end);
+  }
+  if (from < end || !kept.length) kept.push({ start: Math.min(from, end), end });
+  return kept;
+}
+
+export const rangesDuration = (ranges) => ranges.reduce((sum, r) => sum + r.end - r.start, 0);
+
+function hasCuts(src, spec) {
+  const { start, end } = trimRange(src, spec);
+  return (spec.cuts || []).some((c) => c.end > start && c.start < end && c.end > c.start);
+}
+
+export function outputDuration(src, spec) {
+  return rangesDuration(keptRanges(src, spec)) / (spec.speed || 1);
 }
 
 function needsVideoFilters(src, spec) {
@@ -84,23 +104,35 @@ function selectedAudioTracks(src, spec) {
   return [index];
 }
 
+function selectedAudioCodecs(src, spec) {
+  return selectedAudioTracks(src, spec).map((i) => src.audioTracks?.[i]?.codec || (i === 0 || !src.audioTracks ? src.audio : null));
+}
+
+function canCopyVideo(src, spec) {
+  const f = FORMATS[spec.format];
+  return f?.kind === 'video' && f.copyV.includes(src.video) && !needsVideoFilters(src, spec) && !hasCuts(src, spec);
+}
+
 // Stream copy (fast, keyframe-accurate cuts) is possible when nothing but trimming
 // and muting changes and the source codecs fit the target container.
 export function canStreamCopy(src, spec) {
   const f = FORMATS[spec.format];
   if (!f || f.kind === 'gif') return false;
-  if ((spec.speed || 1) !== 1) return false;
-  const audio = selectedAudioTracks(src, spec).map((i) => src.audioTracks?.[i]?.codec || (i === 0 || !src.audioTracks ? src.audio : null));
+  if ((spec.speed || 1) !== 1 || hasCuts(src, spec)) return false;
+  const audio = selectedAudioCodecs(src, spec);
   if (f.kind === 'audio') return f.copyA.includes(audio[0]);
-  if (needsVideoFilters(src, spec)) return false;
-  if (!f.copyV.includes(src.video)) return false;
-  return spec.mute || audio.every((codec) => !codec || f.copyA.includes(codec));
+  return canCopyVideo(src, spec) && (spec.mute || audio.every((codec) => !codec || f.copyA.includes(codec)));
 }
 
-export function willStreamCopy(src, spec) {
-  const { trimmed } = trimRange(src, spec);
-  return canStreamCopy(src, spec) && (!trimmed || !spec.precise);
+// 'copy' (every stream), 'copyVideo' (only the audio is encoded) or 'encode'.
+// `fast` answers for the export without the precise option.
+export function exportMode(src, spec, fast = false) {
+  if (!fast && spec.precise && trimRange(src, spec).trimmed) return 'encode';
+  if (canStreamCopy(src, spec)) return 'copy';
+  return canCopyVideo(src, spec) ? 'copyVideo' : 'encode';
 }
+
+export const willStreamCopy = (src, spec) => exportMode(src, spec) === 'copy';
 
 function videoFilterChain(src, spec) {
   const chain = [];
@@ -118,6 +150,49 @@ function videoFilterChain(src, spec) {
   return chain;
 }
 
+// Frame rate of the grid that joins snap to. Screen recordings have a variable rate, and
+// their average can be far below the real one, so the probed base rate (tbr) comes first.
+function joinRate(src) {
+  let rate = src.tbr > 0 && src.tbr <= 240 ? src.tbr : src.fps > 31 ? 60 : 30;
+  if (rate < 24) rate *= Math.ceil(24 / rate); // a coarse grid would move the cuts
+  const ntsc = Math.round(rate * 1.001);
+  return !Number.isInteger(rate) && Math.abs(rate * 1.001 - ntsc) < 0.01 ? { value: ntsc / 1.001, text: `${ntsc}000/1001` } : { value: rate, text: String(rate) };
+}
+
+const JOIN_FADE = 0.005; // s, hides the click where the waveform jumps
+
+// Filter graph that joins the kept ranges → [jv] and [ja0], [ja1]… Video is brought to a
+// constant rate first and every boundary is a whole frame, so the audio and video of each
+// part are equally long and cannot drift apart. `origin` is the input seek position.
+function joinGraph(src, ranges, origin, video, tracks) {
+  const rate = joinRate(src);
+  const parts = ranges
+    .map((r) => ({ from: Math.round((r.start - origin) * rate.value), to: Math.round((r.end - origin) * rate.value) }))
+    .filter((r) => r.to > r.from);
+  const n = parts.length;
+  const labels = (name) => parts.map((_, i) => `[${name}_${i}]`).join('');
+  const graph = [];
+  if (video) {
+    graph.push(`[0:v:0]fps=${rate.text}:start_time=0,split=${n}${labels('v')}`);
+    parts.forEach((r, i) => graph.push(`[v_${i}]trim=start_frame=${r.from}:end_frame=${r.to},setpts=PTS-STARTPTS[pv_${i}]`));
+    graph.push(`${labels('pv')}concat=n=${n}[jv]`);
+  }
+  tracks.forEach((track, k) => {
+    // Fill gaps and a short tail with silence: a missing piece would shift what follows.
+    graph.push(`[0:a:${track}]aresample=async=1:first_pts=0,apad,asplit=${n}${labels(`a${k}`)}`);
+    parts.forEach((r, i) => {
+      const at = (frame) => num(frame / rate.value, 6);
+      const fades = [
+        ...(i > 0 ? [`afade=t=in:d=${JOIN_FADE}`] : []),
+        ...(i < n - 1 ? [`afade=t=out:st=${num((r.to - r.from) / rate.value - JOIN_FADE, 6)}:d=${JOIN_FADE}`] : []),
+      ];
+      graph.push(`[a${k}_${i}]${[`atrim=start=${at(r.from)}:end=${at(r.to)}`, 'asetpts=PTS-STARTPTS', ...fades].join(',')}[pa${k}_${i}]`);
+    });
+    graph.push(`${labels(`pa${k}`)}concat=n=${n}:v=0:a=1[ja${k}]`);
+  });
+  return graph;
+}
+
 /**
  * ffmpeg invocations for an export → { passes: [args[]], durationSec, copy }.
  * GIF needs two passes (palettegen → paletteuse) and a temp palette path.
@@ -125,19 +200,43 @@ function videoFilterChain(src, spec) {
 export function buildExportArgs(src, spec, input, output, { palette } = {}) {
   const f = FORMATS[spec.format];
   if (!f) throw new Error(`unknown format ${spec.format}`);
-  const { start, end, trimmed } = trimRange(src, spec);
+  const ranges = keptRanges(src, spec);
+  const { start } = ranges[0];
+  const { end } = ranges[ranges.length - 1];
+  const joined = ranges.length > 1;
+  const trimmed = start > 0.001 || end < (src.durationMs || 0) / 1000 - 0.001;
   const q = QUALITIES.includes(spec.quality) ? spec.quality : 'high';
   const speed = SPEEDS.includes(spec.speed) ? spec.speed : 1;
-  const copy = willStreamCopy(src, spec);
+  const mode = exportMode(src, spec);
+  const copy = mode === 'copy';
   const inArgs = [...(start > 0.001 ? ['-ss', num(start)] : []), ...(trimmed ? ['-t', num(end - start)] : []), '-i', input];
-  const durationSec = (end - start) / speed;
+  const durationSec = rangesDuration(ranges) / speed;
   const audioOn = !!src.audio && !spec.mute;
   const atempo = speed !== 1 ? ['-af', `atempo=${speed}`] : [];
+
+  // → args that send the video and `tracks` through the joins and then `chain` / `af`.
+  const joinArgs = (chain, tracks, af) => {
+    const graph = joinGraph(src, ranges, start, !!chain, tracks);
+    if (chain) graph.push(`[jv]${chain.join(',') || 'null'}[v]`);
+    tracks.forEach((_, k) => graph.push(`[ja${k}]${af || 'anull'}[a${k}]`));
+    return ['-filter_complex', graph.join(';'), ...(chain ? ['-map', '[v]'] : []), ...tracks.flatMap((_, k) => ['-map', `[a${k}]`])];
+  };
 
   if (f.kind === 'gif') {
     const chain = videoFilterChain(src, { ...spec, fps: spec.fps || 15 }).join(',') || 'null';
     const colors = GIF_COLORS[q];
     const dither = q === 'low' || q === 'medium' ? 'bayer:bayer_scale=3' : 'bayer:bayer_scale=5';
+    if (joined) {
+      const graph = `${joinGraph(src, ranges, start, true, []).join(';')};[jv]${chain}`;
+      return {
+        copy: false,
+        durationSec,
+        passes: [
+          [...inArgs, '-filter_complex', `${graph},palettegen=max_colors=${colors}:stats_mode=diff[p]`, '-map', '[p]', '-frames:v', '1', '-update', '1', palette],
+          [...inArgs, '-i', palette, '-filter_complex', `${graph}[v];[v][1:v]paletteuse=dither=${dither}:diff_mode=rectangle[g]`, '-map', '[g]', '-loop', '0', output],
+        ],
+      };
+    }
     return {
       copy: false,
       durationSec,
@@ -153,18 +252,26 @@ export function buildExportArgs(src, spec, input, output, { palette } = {}) {
   if (f.kind === 'audio') {
     if (!src.audio) throw new Error('the video has no audio track');
     const enc = copy ? ['-c:a', 'copy'] : f.a === 'mp3' ? ['-c:a', 'libmp3lame', '-q:a', String(MP3_Q[q])] : ['-c:a', 'aac', '-b:a', AUDIO_BR[q]];
+    if (joined) return { copy, durationSec, passes: [[...inArgs, ...joinArgs(null, [tracks[0]], atempo[1]), ...enc, output]] };
     return { copy, durationSec, passes: [[...inArgs, '-vn', '-map', `0:a:${tracks[0]}`, ...(copy ? [] : atempo), ...enc, output]] };
   }
 
-  const maps = ['-map', '0:v:0', ...(audioOn ? tracks.flatMap((i) => ['-map', `0:a:${i}${i === 0 && tracks.length === 1 ? '?' : ''}`]) : ['-an'])];
+  // Copied video starts at the keyframe before the cut, so the encoded audio has to start there
+  // too. It gets its own input: -t would count from that keyframe and end the sound early.
+  const preroll = mode === 'copyVideo' && start > 0.001;
+  const audioIn = preroll ? ['-noaccurate_seek', '-ss', num(start), '-i', input] : [];
+  const maps = ['-map', '0:v:0', ...(audioOn ? tracks.flatMap((i) => ['-map', `${preroll ? 1 : 0}:a:${i}${i === 0 && tracks.length === 1 ? '?' : ''}`]) : ['-an'])];
   // MP4/MOV use handler_name for track labels, while WebM/MKV use title.
   const tags = audioOn && tracks.length > 1 ? tracks.flatMap((i, out) => [
     `-metadata:s:a:${out}`, `title=${src.audioTracks[i].title}`,
     `-metadata:s:a:${out}`, `handler_name=${src.audioTracks[i].title}`,
     `-disposition:a:${out}`, out === 0 ? 'default' : '0',
   ]) : [];
+  const a = !audioOn ? [] : f.a === 'opus' ? ['-c:a', 'libopus', '-b:a', AUDIO_BR[q]] : ['-c:a', 'aac', '-b:a', AUDIO_BR[q]];
   let codec;
-  if (copy) {
+  if (mode === 'copyVideo') {
+    codec = ['-c:v', 'copy', ...(preroll ? ['-af', `atrim=end=${num(end - start)}`] : []), ...a, ...(trimmed ? ['-avoid_negative_ts', 'make_zero'] : [])];
+  } else if (copy) {
     codec = ['-c', 'copy', '-avoid_negative_ts', 'make_zero'];
   } else {
     const chain = videoFilterChain(src, spec);
@@ -172,8 +279,11 @@ export function buildExportArgs(src, spec, input, output, { palette } = {}) {
       f.v === 'vp9'
         ? ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', String(VP9_CRF[q]), '-deadline', 'good', '-cpu-used', '4', '-row-mt', '1', '-pix_fmt', 'yuv420p']
         : ['-c:v', 'libx264', '-preset', X264_PRESET[q], '-crf', String(X264_CRF[q]), '-pix_fmt', 'yuv420p'];
-    const a = !audioOn ? [] : [...atempo, ...(f.a === 'opus' ? ['-c:a', 'libopus', '-b:a', AUDIO_BR[q]] : ['-c:a', 'aac', '-b:a', AUDIO_BR[q]])];
-    codec = [...(chain.length ? ['-vf', chain.join(',')] : []), ...v, ...a];
+    if (joined) {
+      const join = joinArgs(chain, audioOn ? tracks : [], atempo[1]);
+      return { copy, durationSec, passes: [[...inArgs, ...join, ...v, ...a, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
+    }
+    codec = [...(chain.length ? ['-vf', chain.join(',')] : []), ...v, ...(audioOn ? atempo : []), ...a];
   }
-  return { copy, durationSec, passes: [[...inArgs, ...maps, ...codec, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
+  return { copy, durationSec, passes: [[...inArgs, ...audioIn, ...maps, ...codec, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
 }

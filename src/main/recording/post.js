@@ -33,6 +33,9 @@ async function probe(file) {
   }
   const fps = /Stream #\d+:\d+[^\n]*?: Video: [^\n]*?(\d+(?:\.\d+)?) fps/.exec(stderr);
   if (fps) info.fps = +fps[1];
+  // Base rate of a variable-rate video; WebM without a nominal rate reports "1k".
+  const tbr = /Stream #\d+:\d+[^\n]*?: Video: [^\n]*?(\d+(?:\.\d+)?)(k?) tbr/.exec(stderr);
+  if (tbr) info.tbr = +tbr[1] * (tbr[2] ? 1000 : 1);
   const a = /Stream #\d+:\d+[^\n]*?: Audio: (\w+)/.exec(stderr);
   if (a) info.audio = a[1];
   info.audioTracks = audioTracks(stderr);
