@@ -26,6 +26,7 @@ function load(relative, mocks) {
 function captureClipboardHarness({ store, write, afterCapture = 'editor', prepared = true }) {
   const handlers = {};
   const notices = [];
+  const discards = [];
   const clip = load('src/main/clip.js', { electron: {
     ClipboardItem: class { constructor(data) { this.data = data; } },
     clipboard: { async write([item]) { await write(await item.data['image/png'].text()); } },
@@ -35,7 +36,7 @@ function captureClipboardHarness({ store, write, afterCapture = 'editor', prepar
     handle: (channel, fn) => { handlers[channel] = fn; }, on() {}, t: (key) => key, notify: (...args) => notices.push(args), newId: () => 'fixture',
     modules: {
       library: { pathFor: () => '/synthetic/fixture.png', add: store },
-      editor: { hasPrepared: () => prepared, openEditor: () => ({ isDestroyed: () => false, isVisible: () => true }) },
+      editor: { hasPrepared: () => prepared, discardPreparedEditor: () => discards.push(1), openEditor: () => ({ isDestroyed: () => false, isVisible: () => true }) },
     },
   };
   const mocks = { './context': ctx, './clip': clip, electron: {} };
@@ -43,6 +44,7 @@ function captureClipboardHarness({ store, write, afterCapture = 'editor', prepar
   const capture = load('src/main/capture.js', mocks);
   return {
     notices,
+    discards,
     capture: () => capture.deliver({
       getSize: () => ({ width: 10, height: 10 }), toBitmap: () => Buffer.from('pixels'), toPNG: () => Buffer.from('original'),
     }, {}, {}, { usePrepared: true }),
@@ -95,6 +97,8 @@ for (const [name, options] of [['open editor', {}], ['new editor', { prepared: f
     await h.capture();
     assert.deepEqual(writes, ['original']);
     assert.deepEqual(h.notices, [['notify.notSaved', 'notify.copied\nno space left on device']]);
+    // An editor that already shows the capture stays, a hidden one must not be left behind.
+    assert.equal(h.discards.length, name === 'open editor' ? 0 : 1);
   });
 }
 

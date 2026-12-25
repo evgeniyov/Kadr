@@ -554,6 +554,7 @@ async function deliver(img, meta = {}, options = {}, { usePrepared = false } = {
       await fs.promises.writeFile(imagePath, png);
     }
   } catch (e) {
+    if (usePrepared) editor?.discardPreparedEditor?.(); // there is no file to show in it
     reportUnsaved(await copying, e);
     return { imagePath: null, libraryId: null };
   }
