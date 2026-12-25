@@ -12,6 +12,7 @@ const { app, screen, shell, systemPreferences, powerSaveBlocker, globalShortcut,
 const ctx = require('./context');
 const { toBuffer } = require('./basics');
 const sources = require('./recording/sources');
+const windowCapture = require('./recording/window-capture');
 const ui = require('./recording/windows');
 const post = require('./recording/post');
 const { ChunkSink } = require('./recording/sink');
@@ -333,6 +334,7 @@ function workerParams(s) {
     testEndAfterMs: opts.testEndAfterMs,
     testStillAfterMs: opts.testStillAfterMs,
     testFail: opts.test ? opts.testFail : null,
+    windowCapture: target.mode === 'window' && !opts.test && !!target.windowSize && windowCapture.available(),
     display: { x: target.display.bounds.x, y: target.display.bounds.y, width: d.width, height: d.height, scaleFactor: sf },
     crop: target.mode === 'region' ? { x: target.region.x, y: target.region.y, width: target.region.width, height: target.region.height } : null,
     capture: { maxWidth: px(pw * k), maxHeight: px(ph * k) },
@@ -396,6 +398,10 @@ async function startSession(input = {}) {
   }
   if (rec !== s || s.tornDown) return { error: 'cancelled' };
   s.phase = 'countdown';
+  if (s.windowCaptureEnded) {
+    onSourceEnded(s, s.windowCaptureEnded);
+    return { error: 'capture', message: s.windowCaptureEnded };
+  }
   closePanel();
   if (s.ready.warnings?.includes('mic-fallback')) ctx.notify(t('recorder.notify.micFallback'));
   if (target.mode === 'window' || target.mode === 'screen') {
@@ -408,7 +414,8 @@ async function startSession(input = {}) {
 }
 
 async function prepareSession(s) {
-  s.worker = ui.createWorker(workerParams(s));
+  s.workerParams = workerParams(s);
+  s.worker = ui.createWorker(s.workerParams);
   watchWorker(s);
   const ready = await waitWorker(s, 'ready', 20000);
   if (s.tornDown) return;
@@ -574,11 +581,13 @@ function hideRecordingUi(s, { keepControls = false } = {}) {
 // Mouse click rings
 // ---------------------------------------------------------------------------
 
+const windowIdOf = (target) => (target.mode === 'window' && Number(/^window:(\d+):/.exec(target.sourceId)?.[1])) || null;
+
 // Clicks come from the native helper (or a dev fake for tests); the worker draws them.
 const clicksApi = (s) => s.fakeClicks || ctx.modules.native.mouseClicks;
 
 function startClicks(s) {
-  const windowId = s.target.mode === 'window' ? Number(/^window:(\d+):/.exec(s.target.sourceId)?.[1]) || null : null;
+  const windowId = windowIdOf(s.target);
   // Rings are an extra: the recording neither waits for the listener nor ends with it.
   s.clicks = clicksApi(s)
     .start({ windowId }, (click) => onClick(s, click))
@@ -636,8 +645,25 @@ function rejectWaiters(s, err) {
   for (const type of [...s.waiters.keys()]) settleWaiter(s, type, 'reject', err);
 }
 
+function captureWindow(s, on) {
+  s.stopWindowCapture?.();
+  s.stopWindowCapture = null;
+  s.windowCaptureEnded = null;
+  if (!on) return;
+  const { capture, fps } = s.workerParams;
+  const options = { windowId: windowIdOf(s.target), scale: capture.maxWidth / s.target.windowSize.width, fps };
+  const stopCapture = windowCapture.start(s.worker.webContents, options, (reason) => {
+    if (s.stopWindowCapture !== stopCapture) return;
+    // Without a first frame the worker still switches to Chromium; see startSession for the rest.
+    if (s.phase === 'preparing') s.windowCaptureEnded = reason;
+    else onSourceEnded(s, reason);
+  });
+  s.stopWindowCapture = stopCapture;
+}
+
 function closeWorker(s) {
   s.workerClosing = true;
+  captureWindow(s, false);
   ui.closeWindow(s.worker);
   s.worker = null;
 }
@@ -649,6 +675,8 @@ function onWorkerEvent(s, evt) {
       return;
     case 'ended':
       return onSourceEnded(s, evt.reason);
+    case 'window-capture':
+      return captureWindow(s, evt.on);
     case 'error': {
       const err = Object.assign(new Error(evt.message || 'recording error'), { code: evt.code || 'capture' });
       if (s.phase === 'preparing') return void settleWaiter(s, 'ready', 'reject', err);

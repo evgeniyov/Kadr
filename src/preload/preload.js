@@ -1,6 +1,6 @@
 'use strict';
 // Generic, namespace-restricted IPC bridge. Renderers use window.kadr.
-const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
+const { contextBridge, ipcRenderer, sharedTexture, webUtils, webFrame } = require('electron');
 
 const CHANNELS = {
   "invoke": [
@@ -149,6 +149,16 @@ contextBridge.exposeInMainWorld('kadr', {
     const listener = (_e, ...args) => cb(...args);
     ipcRenderer.on(channel, listener);
     return () => ipcRenderer.removeListener(channel, listener);
+  },
+  // Video frames that main sends as shared textures. The callback closes them.
+  onVideoFrame(cb) {
+    sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: texture }) => {
+      try {
+        cb(texture.getVideoFrame());
+      } finally {
+        texture.release();
+      }
+    });
   },
   // Drop cached resources (e.g. decoded screenshots) after a long-lived window is done with them.
   clearCache() {

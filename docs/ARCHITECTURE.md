@@ -229,6 +229,13 @@ The core tray and hotkey modules call these functions and listen to `events`.
   Use even widths and heights. Mix audio with WebAudio. Use `MediaRecorder` with
   `video/mp4;codecs=avc1.640028,mp4a.40.2` when available and WebM otherwise. Stream chunks to the
   main process and append them to a temporary file so the app never holds the whole video in memory.
+- Window recordings on macOS 14 and later do not use Chromium's capture. macOS puts a sharing badge
+  over the traffic lights of a window while a stream captures that window or its app.
+  `native/mac/window-capture`, a Node-API module loaded by `src/main/recording/window-capture.js`,
+  captures the display without the other windows and crops it to the recorded one. It drops frames
+  while the crop or the list of left-out windows is out of date. Frames reach the worker as shared
+  textures through `kadr.onVideoFrame`. If no frame arrives within 3 seconds, or the module is
+  missing, the worker uses Chromium's capture. Check it with `npm run test:window-recording`.
 - `settings.recording.highlightClicks` (off by default) draws a short ring around each click.
   The native helper reports mouse-downs through `native.mouseClicks` only while recording.
   `recording.js` drops clicks while paused or on the control bar and sends the rest to the worker.

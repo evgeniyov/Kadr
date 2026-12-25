@@ -51,6 +51,25 @@ async function desktopTrack() {
   return stream.getVideoTracks()[0];
 }
 
+// macOS: main captures the window itself (main/recording/window-capture.js). No picture comes
+// from a window that is minimized or on another desktop; Chromium can record those.
+async function windowTrack() {
+  const gen = new MediaStreamTrackGenerator({ kind: 'video' });
+  const writer = gen.writable.getWriter();
+  const first = new Promise((resolve) => {
+    kadr.onVideoFrame((frame) => {
+      resolve(true);
+      writer.write(frame).catch(() => frame.close());
+    });
+  });
+  report('window-capture', { on: true });
+  if (await Promise.race([first, delay(3000)])) return gen;
+  console.warn('[worker] no frames from the window capture, using Chromium');
+  report('window-capture', { on: false });
+  gen.stop();
+  return desktopTrack();
+}
+
 // Dev/test source: an animated canvas (four coloured quadrants, moving box, frame
 // counter) pushed through a track generator — no screen access needed.
 function testTrack() {
@@ -363,7 +382,7 @@ function chooseMime(w, h, audio) {
 async function prepare() {
   let source;
   try {
-    source = P.test ? testTrack() : await desktopTrack();
+    source = P.test ? testTrack() : await (P.windowCapture ? windowTrack() : desktopTrack());
   } catch (e) {
     throw new StageError(e.name === 'NotAllowedError' ? 'screen-permission' : 'capture', e);
   }
