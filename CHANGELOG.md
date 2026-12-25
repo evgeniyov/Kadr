@@ -1,5 +1,9 @@
 # Kadr changelog
 
+## Unreleased
+
+- Window recordings on macOS no longer show the system's sharing badge in place of the window buttons. While the window is minimized or on another desktop, the video keeps its last picture.
+
 ## 1.0.19, 25 December 2026
 
 - Remove parts from the middle of a video in the editor. Press X at the start and at the end of a part, drag its edges on the timeline, or restore it. Undo and redo work for trims and removed parts.

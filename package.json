@@ -17,6 +17,7 @@
     "dist:win": "npm run build:ffmpeg && electron-builder --win --x64",
     "test": "node --test test/*.test.js native/test/rpc.test.js",
     "test:electron": "electron test/integration/electron-smoke.cjs",
+    "test:window-recording": "electron test/integration/window-recording.cjs",
     "build:ffmpeg": "bash scripts/build-ffmpeg.sh"
   },
   "devDependencies": {
@@ -94,7 +95,8 @@
           "from": "resources/bin/mac",
           "to": "bin/mac",
           "filter": [
-            "kadr-helper"
+            "kadr-helper",
+            "window-capture.node"
           ]
         },
         {

@@ -43,7 +43,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = [], highlightClicks = false } = {}) {
+function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = [], highlightClicks = false, windowCapture = false } = {}) {
+  const captures = [];
   const clicks = { starts: [], stops: 0, listener: null };
   const workerParams = [];
   const entered = deferred(), release = deferred(), handlers = {}, sinks = [], notices = [], commands = [];
@@ -117,6 +118,14 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
       if (stage === 'target') { entered.resolve(); await release.promise; }
       return 'screen:1:0';
     }, windowSourceExists: async () => true },
+    './recording/window-capture': {
+      available: () => windowCapture,
+      start: (wc, options, onEnd) => {
+        const capture = { options, onEnd, stopped: false };
+        captures.push(capture);
+        return () => { capture.stopped = true; };
+      },
+    },
     './recording/sink': { ChunkSink: Sink }, './recording/editor': { register() {} },
     './recording/windows': {
       cursorDisplay: () => screenOf,
@@ -133,7 +142,7 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
     },
   });
   api.register();
-  return { api, entered: entered.promise, release, sinks, audio, clicks, notices, commands, workerParams,
+  return { api, entered: entered.promise, release, sinks, audio, clicks, notices, commands, workerParams, captures, handlers,
     start: (input = { mode: 'screen' }) => handlers['recorder:start']({}, input) };
 }
 
@@ -226,6 +235,47 @@ for (const [name, setup, input, expected] of [
     assert.deepEqual({ ...h.workerParams[0].capture }, expected);
   });
 }
+
+test('macOS window frames start on the request of the worker, at the capture scale, and stop with it', async () => {
+  const h = sessionHarness('normal', { screenOf: retina, windows: [gameWindow], windowCapture: true });
+  assert.equal((await h.start({ mode: 'window', sourceId: 'window:7:0', resolution: 720 })).ok, true);
+  assert.equal(h.workerParams[0].windowCapture, true);
+  const s = h.api._dev.session();
+  const report = (on) => h.handlers['recorder:worker-event']({ sender: s.worker.webContents }, { type: 'window-capture', on, sessionId: s.id });
+  report(true);
+  assert.deepEqual({ ...h.captures[0].options }, { windowId: 7, scale: 1372 / 2560, fps: 30 });
+  report(false); // no frames: the worker goes on with Chromium
+  assert.equal(h.captures[0].stopped, true);
+  report(true);
+  await h.api.cancel();
+  assert.equal(h.captures[1].stopped, true);
+});
+
+test('a window that closes while the recording is being prepared cancels it', async () => {
+  const h = sessionHarness('raw', { screenOf: retina, windows: [gameWindow], windowCapture: true });
+  const starting = h.start({ mode: 'window', sourceId: 'window:7:0' });
+  await h.entered;
+  const s = h.api._dev.session();
+  h.handlers['recorder:worker-event']({ sender: s.worker.webContents }, { type: 'window-capture', on: true, sessionId: s.id });
+  h.captures[0].onEnd('window closed');
+  h.release.resolve();
+  assert.equal((await starting).error, 'capture');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.api._dev.session(), null);
+  assert.equal(h.notices.length, 1);
+});
+
+test('only a listed macOS window uses the window capture module', async () => {
+  for (const [setup, input] of [
+    [{ screenOf: retina }, { mode: 'window', sourceId: 'window:7:0' }],
+    [{ screenOf: retina, windows: [gameWindow] }, { mode: 'screen' }],
+  ]) {
+    const h = sessionHarness('normal', { ...setup, windowCapture: true });
+    await h.start(input);
+    await h.api.cancel();
+    assert.equal(h.workerParams[0].windowCapture, false);
+  }
+});
 
 test('pause and mute toggles act on a running recording and do nothing otherwise', async () => {
   const h = sessionHarness('toggle');
