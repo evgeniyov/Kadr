@@ -493,8 +493,9 @@ async function clickRings() {
     await wait(900);
     if (click) fakeClicks.emit({ x: x + click[0], y: y + click[1], window });
     await wait(1000);
-    // On a still picture only the ring sends frames. A slow machine sends the last one late.
-    if (opts.testStillAfterMs) await until(worker, 'performance.now() - sentAt > 500');
+    // On a still picture only the ring sends frames. A slow machine sends the last one late and
+    // encodes it even later, and MediaRecorder.stop() discards what is still queued for encoding.
+    if (opts.testStillAfterMs) await until(worker, 'performance.now() - sentAt > 2500');
     const copies = await worker.webContents.executeJavaScript('copies');
     const saved = await recorder.stop();
     assert.deepEqual([saved.width, saved.height], size, name);
