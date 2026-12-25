@@ -1,6 +1,6 @@
 # Kadr changelog
 
-## Unreleased
+## 1.0.19, 25 December 2026
 
 - Remove parts from the middle of a video in the editor. Press X at the start and at the end of a part, drag its edges on the timeline, or restore it. Undo and redo work for trims and removed parts.
 - When only the audio of a video does not fit the chosen format, export copies the picture and encodes just the audio.
