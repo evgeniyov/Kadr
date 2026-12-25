@@ -710,6 +710,13 @@ app.whenReady().then(async () => {
   assert.equal(ctx.entryFor(prepared.webContents).params.pixels, undefined);
   console.log('PASS prepared editor receives raw pixels before PNG exists and releases the buffer');
 
+  const [width, height] = [1600, 1000];
+  const pixels = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < pixels.length; i += 4) pixels.writeUIntLE((i * 2654435) % 0xffffff, i, 3);
+  const large = await require('../../src/main/png').encodePng(nativeImage.createFromBitmap(pixels, { width, height }));
+  assert(nativeImage.createFromBuffer(large).toBitmap().equals(pixels));
+  console.log('PASS large screenshot encoded in a worker keeps every pixel');
+
   const clip = path.join(tmp, 'fixture.mp4');
   const encode = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=5:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', clip], { timeout: 20000 });
   assert.equal(encode.status, 0, encode.stderr?.toString());

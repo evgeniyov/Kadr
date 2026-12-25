@@ -51,13 +51,13 @@ no bundler, framework, or TypeScript. The interface supports Russian and English
 - Pass parameters with `ctx.createWindow('editor', { params: {...} })`. The renderer gets
   `{ params }` from `initPage()`.
 - Keep functions short and focused. Comment when the reason for a choice needs explanation.
-- Keep the main process responsive. Synchronous image loops must stay under about 50 ms.
+- Keep the main process responsive. Synchronous image loops must stay under about 50 ms. Encode captures with `encodePng` from `src/main/png.js`.
 
 ## Directory ownership
 
 | Path | Owner |
 |---|---|
-| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,library-layers,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates,log}.js` | core |
+| `src/main/{index,context,settings,protocol,basics,capture,tray,hotkeys,library,library-layers,pin,preview,ocr,settings-window,scroll-capture,ffmpeg,updates,log,png}.js` | core |
 | `src/renderer/{overlay,preview,pin,library,settings,scroller}/` | core |
 | `src/shared/*`, `src/shared/i18n/core.mjs` | core |
 | `src/main/editor.js`, `src/renderer/editor/`, `src/shared/i18n/editor.mjs` | editor |

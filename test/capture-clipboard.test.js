@@ -23,24 +23,26 @@ function load(relative, mocks) {
   return module.exports;
 }
 
-function captureClipboardHarness({ store, write }) {
+function captureClipboardHarness({ store, write, afterCapture = 'editor', prepared = true }) {
   const handlers = {};
+  const notices = [];
   const clip = load('src/main/clip.js', { electron: {
     ClipboardItem: class { constructor(data) { this.data = data; } },
     clipboard: { async write([item]) { await write(await item.data['image/png'].text()); } },
   } });
   const ctx = {
-    settings: { get: (key) => key ? undefined : { library: { enabled: true }, afterCapture: 'editor', copyAfterCapture: true } },
-    handle: (channel, fn) => { handlers[channel] = fn; }, on() {}, newId: () => 'fixture',
+    settings: { get: (key) => key ? undefined : { library: { enabled: true }, afterCapture, copyAfterCapture: true } },
+    handle: (channel, fn) => { handlers[channel] = fn; }, on() {}, t: (key) => key, notify: (...args) => notices.push(args), newId: () => 'fixture',
     modules: {
       library: { pathFor: () => '/synthetic/fixture.png', add: store },
-      editor: { hasPrepared: () => true, openEditor: () => ({ isDestroyed: () => false, isVisible: () => true }) },
+      editor: { hasPrepared: () => prepared, openEditor: () => ({ isDestroyed: () => false, isVisible: () => true }) },
     },
   };
   const mocks = { './context': ctx, './clip': clip, electron: {} };
   load('src/main/basics.js', mocks).register();
   const capture = load('src/main/capture.js', mocks);
   return {
+    notices,
     capture: () => capture.deliver({
       getSize: () => ({ width: 10, height: 10 }), toBitmap: () => Buffer.from('pixels'), toPNG: () => Buffer.from('original'),
     }, {}, {}, { usePrepared: true }),
@@ -80,4 +82,27 @@ test('a manual editor copy finishes after an automatic clipboard write already i
   release.resolve();
   await Promise.all([delivery, copying]);
   assert.deepEqual(writes, ['original', 'edited']);
+});
+
+for (const [name, options] of [['open editor', {}], ['new editor', { prepared: false }], ['no window', { afterCapture: 'none' }]]) {
+  test(`a capture that cannot be stored is still copied and reported: ${name}`, async () => {
+    const writes = [];
+    const h = captureClipboardHarness({
+      store: async () => { throw new Error('no space left on device'); },
+      write: async (image) => { writes.push(image); },
+      ...options,
+    });
+    await h.capture();
+    assert.deepEqual(writes, ['original']);
+    assert.deepEqual(h.notices, [['notify.notSaved', 'notify.copied\nno space left on device']]);
+  });
+}
+
+test('the automatic copy does not wait for the capture to be stored', async () => {
+  const stored = deferred(), copied = deferred();
+  const h = captureClipboardHarness({ store: () => stored.promise, write: async (image) => copied.resolve(image) });
+  const delivery = h.capture();
+  assert.equal(await copied.promise, 'original');
+  stored.resolve();
+  await delivery;
 });
