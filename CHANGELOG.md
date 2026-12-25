@@ -14,6 +14,8 @@
 - Check for updates in Settings. The automatic daily check is off until you turn it on.
 - Default file names follow the interface language, so English names no longer contain Russian words. Names you typed yourself stay as they are.
 - Kadr keeps an error log on your computer. Open it from Settings when you report a problem.
+- Large screenshots reach the clipboard sooner, and Kadr no longer freezes while it compresses them.
+- When a screenshot cannot be saved to disk, Kadr still copies it to the clipboard and shows an error.
 - Screenshots start faster and window and display recordings use less processor and graphics time on macOS. Kadr captures at the output size and no longer compresses the frozen screen to PNG.
 
 ## 1.0.18, 22 December 2026

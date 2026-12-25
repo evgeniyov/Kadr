@@ -168,7 +168,7 @@ test('PNG autosave writes the same bytes as delivery with one encoding', async (
   let encodes = 0;
   const saved = [];
   const bytes = Buffer.from('encoded capture');
-  const img = { toPNG: () => { encodes++; return bytes; } };
+  const img = { getSize: () => ({ width: 10, height: 10 }), toPNG: () => { encodes++; return bytes; } };
   const h = captureHarness({
     customizeSettings: (settings) => Object.assign(settings, { saveAfterCapture: true, imageFormat: 'png' }),
     basics: {

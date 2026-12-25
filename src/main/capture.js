@@ -7,6 +7,7 @@ const path = require('path');
 const { execFile, spawn } = require('child_process');
 const { app, screen, desktopCapturer, globalShortcut, nativeImage, systemPreferences } = require('electron');
 const clip = require('./clip');
+const { encodePng } = require('./png');
 const ctx = require('./context');
 
 let busy = false; // one capture session at a time
@@ -517,11 +518,17 @@ async function deliver(img, meta = {}, options = {}, { usePrepared = false } = {
       });
       playShutter();
       await shown(win, 600);
-      const png = img.toPNG();
-      if (slot) await slot.commit(png, { ...meta, scale });
-      else if (useLibrary) await library.add(png, { ...meta, scale }, { id });
-      else await fs.promises.writeFile(imagePath, png);
-      await copyAndSave(s, img, png, meta, autoCopy);
+      const png = await encodePng(img);
+      const copying = copyAndSave(s, img, png, meta, autoCopy);
+      let failure = null;
+      try {
+        if (slot) await slot.commit(png, { ...meta, scale });
+        else if (useLibrary) await library.add(png, { ...meta, scale }, { id });
+        else await fs.promises.writeFile(imagePath, png);
+      } catch (e) {
+        failure = e;
+      }
+      reportUnsaved(await copying, failure);
       return { imagePath, libraryId: useLibrary ? id : null };
     } catch (e) {
       slot?.abort();
@@ -529,38 +536,55 @@ async function deliver(img, meta = {}, options = {}, { usePrepared = false } = {
     }
   }
 
-  const png = img.toPNG();
   playShutter();
+  const png = await encodePng(img);
+  // The copy does not wait for the disk, and survives when the disk refuses the file.
+  const copying = copyAndSave(s, img, png, meta, autoCopy);
 
   // Library keeps the canonical file; otherwise a temp capture file.
   let imagePath;
   let libraryId = null;
-  if (useLibrary) {
-    const item = await library.add(png, { ...meta, scale });
-    imagePath = item.path;
-    libraryId = item.id;
-  } else {
-    imagePath = path.join(ctx.paths.captures, `${ctx.newId()}.png`);
-    await fs.promises.writeFile(imagePath, png);
+  try {
+    if (useLibrary) {
+      const item = await library.add(png, { ...meta, scale });
+      imagePath = item.path;
+      libraryId = item.id;
+    } else {
+      imagePath = path.join(ctx.paths.captures, `${ctx.newId()}.png`);
+      await fs.promises.writeFile(imagePath, png);
+    }
+  } catch (e) {
+    reportUnsaved(await copying, e);
+    return { imagePath: null, libraryId: null };
   }
 
-  // The editor first: it is what the user waits for. Clipboard and auto-save follow.
   const fullMeta = { ...meta, scale, libraryId };
   if (s.afterCapture === 'editor' && editor?.openEditor) {
     editor.openEditor({ imagePath, scale, meta: fullMeta, options, usePrepared });
-    await copyAndSave(s, img, png, meta, autoCopy);
+    reportUnsaved(await copying);
     return { imagePath, libraryId };
   }
-  const { savedPath, copied } = await copyAndSave(s, img, png, meta, autoCopy);
+  const result = await copying;
+  const { savedPath, copied } = result;
+  reportUnsaved(result);
   if (s.afterCapture === 'preview' && ctx.modules.preview?.show) {
     ctx.modules.preview.show({ imagePath, scale, meta: { ...fullMeta, savedPath }, options });
   } else {
     const parts = [];
-    if (copied) parts.push(ctx.t('notify.copied'));
+    if (copied && !result.failure) parts.push(ctx.t('notify.copied'));
     if (savedPath) parts.push(ctx.t('notify.saved', { name: path.basename(savedPath) }));
     if (parts.length) ctx.notify('Kadr', parts.join('\n'));
   }
   return { imagePath, libraryId };
+}
+
+// Tells that a capture did not reach the disk, and whether the clipboard still has it.
+function reportUnsaved({ copied, failure }, storeFailure = null) {
+  const error = storeFailure || failure;
+  if (!error) return;
+  if (storeFailure) console.error('[capture] storing failed', storeFailure);
+  const reason = String(error.message || error);
+  ctx.notify(ctx.t('notify.notSaved'), copied ? `${ctx.t('notify.copied')}\n${reason}` : reason);
 }
 
 // Resolves when the window is on screen (or after `ms`, or when it is gone).
@@ -581,12 +605,13 @@ function shown(win, ms) {
 async function copyAndSave(s, img, png, meta, autoCopy) {
   let copied = false;
   let savedPath = null;
+  let failure = null; // of the auto-save
   try {
     if (autoCopy) copied = await autoCopy(png);
   } catch (e) {
     console.error('[capture] clipboard failed', e);
   }
-  if (!s.saveAfterCapture) return { copied, savedPath };
+  if (!s.saveAfterCapture) return { copied, savedPath, failure };
   try {
     const { data, ext } = s.imageFormat === 'png'
       ? { data: png, ext: 'png' }
@@ -597,8 +622,9 @@ async function copyAndSave(s, img, png, meta, autoCopy) {
     });
   } catch (e) {
     console.error('[capture] auto-save failed', e);
+    failure = e;
   }
-  return { copied, savedPath };
+  return { copied, savedPath, failure };
 }
 
 // ---------------------------------------------------------------------------
@@ -781,15 +807,16 @@ async function start({ mode = 'area', return: returnResult = false } = {}) {
     return finish(img, { source: 'window', scale, appName: win.appName, windowTitle: win.title }, options);
   }
 
-  function finish(img, meta, options) {
+  async function finish(img, meta, options) {
     if (returnResult) {
       const size = img.getSize();
-      return { data: img.toPNG(), scale: meta.scale, width: size.width, height: size.height };
+      return { data: await encodePng(img), scale: meta.scale, width: size.width, height: size.height };
     }
     delivered = true;
     deliver(img, meta, options, { usePrepared: toEditor }).catch((e) => {
       console.error('[capture] deliver failed', e);
       if (toEditor) editor.discardPreparedEditor();
+      ctx.notify(ctx.t('notify.captureFailed'), String(e.message || e));
     });
     return null;
   }
@@ -801,7 +828,7 @@ async function runOcr(img, { translate = false } = {}) {
   // The first recognition after a long idle can take a while (the system loads its models).
   const slow = setTimeout(() => ctx.notify(ctx.t('notify.ocrWorking')), 2500);
   try {
-    const res = await ocr.recognize(img.toPNG());
+    const res = await ocr.recognize(await encodePng(img));
     clearTimeout(slow);
     if (translate && res.text?.trim()) return copyTranslation(res.text);
     if (res.qr?.length) {
