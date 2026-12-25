@@ -522,7 +522,9 @@ async function clickRings() {
     // About 18 at full speed; a CI machine with a software encoder has drawn only 6.
     assert(rings.length >= 4, `${name}: ${rings.length} frames with a ring`);
     assert.equal(last, null, `${name}: a ring is left at the end`);
-    const middle = rings[Math.floor(rings.length / 2)];
+    // A software encoder can show traces of the last ring for a moment: they no longer fade.
+    const fading = rings.filter((r, i) => !i || r.red < rings[i - 1].red - 3);
+    const middle = fading[Math.floor(fading.length / 2)];
     // The software encoder, used for odd sizes, moves the whole picture by a pixel.
     assert(Math.abs((middle.x0 + middle.x1 + 1) / 2 - at[0]) <= 2 && Math.abs((middle.y0 + middle.y1 + 1) / 2 - at[1]) <= 2, `${name}: ${JSON.stringify(middle)}`);
     assert(middle.x1 - middle.x0 > rings[0].x1 - rings[0].x0 + 6, `${name}: the ring grows`);
