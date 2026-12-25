@@ -119,12 +119,15 @@ export async function copyWithRings(frame, rect, rings, timestamp) {
 
 // Tracks the rings on the video's own clock (frame timestamps, µs). A static screen
 // delivers no frames, so the newest one is kept and `redraw(frame, timestamp)` is called
-// at the recording frame rate until the last ring has faded.
+// at the recording frame rate until the last ring has faded and its traces are encoded away.
 export function clickRings({ fps, redraw, now = () => performance.now() }) {
   let frame = null;
   let arrivedAt = 0;
   let rings = []; // { x, y, start }
-  let drawn = false; // the newest video frame shows a ring
+  // A software H.264 encoder can leave blocks of the last ring in the frames after it. It
+  // refreshed them within fps / 2 frames when measured, so send twice as many without a ring.
+  const enoughClean = fps;
+  let cleanFrames = enoughClean; // since the last one with a ring
   let last = -Infinity;
   let timer = null;
 
@@ -136,7 +139,7 @@ export function clickRings({ fps, redraw, now = () => performance.now() }) {
   }
 
   function tick() {
-    if (!rings.length && !drawn) return stopTimer();
+    if (!rings.length && cleanFrames >= enoughClean) return stopTimer();
     // While the source delivers frames itself, they carry the rings.
     if (now() - arrivedAt > 1500 / fps) redraw(frame, sourceTime());
   }
@@ -160,7 +163,7 @@ export function clickRings({ fps, redraw, now = () => performance.now() }) {
       last = Math.max(timestamp, last + 1);
       rings = rings.filter((r) => last - r.start < RING_MS * 1000);
       const visible = rings.filter((r) => r.start <= last);
-      drawn = visible.length > 0;
+      cleanFrames = visible.length ? 0 : cleanFrames + 1;
       return { timestamp: last, rings: visible.map((r) => ({ x: r.x, y: r.y, progress: (last - r.start) / (RING_MS * 1000) })) };
     },
     stop() {

@@ -73,13 +73,16 @@ test('on a static screen the last frame is shown again until the ring has faded'
   assert.equal(h.shown.length, 1, 'nothing is redrawn without a ring');
   h.rings.add({ x: 10, y: 20 });
   h.advance(2000);
-  const redrawn = h.shown.slice(1);
+  const redrawn = h.shown.slice(1, 1 - 30);
   assert(redrawn.length >= 18 && redrawn.length <= 21, `${redrawn.length} frames in ${RING_MS} ms at 30 fps`);
   assert(increasing(h.shown));
   assert.equal(redrawn[0].timestamp, 6e6, 'the ring starts at the time of the click');
   const progress = redrawn.slice(0, -1).map((f) => f.rings[0].progress);
   assert(progress[0] === 0 && progress.at(-1) > 0.9 && progress.every((p, i) => !i || p > progress[i - 1]));
-  assert.deepEqual(redrawn.at(-1).rings, [], 'the video ends without a frozen ring');
+  assert(h.shown.slice(-30).every((f) => !f.rings.length), 'enough clean frames for the encoder to remove the ring');
+  const total = h.shown.length;
+  h.advance(2000);
+  assert.equal(h.shown.length, total, 'and then nothing is redrawn');
   assert.equal(h.openFrames(), 1);
   h.rings.stop();
   assert.equal(h.openFrames(), 0);
