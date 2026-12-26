@@ -1,7 +1,7 @@
 {
   "name": "kadr",
   "productName": "Kadr",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "description": "Kadr takes screenshots, including scrolling screenshots, annotates images, recognizes text, and records the screen on macOS and Windows.",
   "main": "src/main/index.js",
   "author": "Kadr",

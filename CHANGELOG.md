@@ -1,5 +1,9 @@
 # Kadr changelog
 
+## 1.0.21, 26 December 2026
+
+- Highlighted clicks no longer leave pieces of the yellow ring in a video when the picture on the screen does not change.
+
 ## 1.0.20, 26 December 2026
 
 - Window recordings on macOS no longer show the system's sharing badge in place of the window buttons. While the window is minimized or on another desktop, the video keeps its last picture.
