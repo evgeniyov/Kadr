@@ -334,7 +334,7 @@ function workerParams(s) {
     testEndAfterMs: opts.testEndAfterMs,
     testStillAfterMs: opts.testStillAfterMs,
     testFail: opts.test ? opts.testFail : null,
-    windowCapture: target.mode === 'window' && !opts.test && !!target.windowSize && windowCapture.available(),
+    ownCapture: !!s.hiddenWindowIds || (target.mode === 'window' && !opts.test && !!target.windowSize && windowCapture.available()),
     display: { x: target.display.bounds.x, y: target.display.bounds.y, width: d.width, height: d.height, scaleFactor: sf },
     crop: target.mode === 'region' ? { x: target.region.x, y: target.region.y, width: target.region.width, height: target.region.height } : null,
     capture: { maxWidth: px(pw * k), maxHeight: px(ph * k) },
@@ -414,6 +414,8 @@ async function startSession(input = {}) {
 }
 
 async function prepareSession(s) {
+  await prepareIndicator(s);
+  if (rec !== s) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
   s.workerParams = workerParams(s);
   s.worker = ui.createWorker(s.workerParams);
   watchWorker(s);
@@ -536,21 +538,52 @@ async function beginRecording(s) {
   setStatus('recording');
 }
 
-// macOS 15+ ScreenCaptureKit ignores window sharing protection, so anything shown on the
-// recorded display ends up in the video.
+// ScreenCaptureKit of macOS 15 ignores window sharing protection, so anything shown on the
+// recorded display ends up in the video unless the capture leaves it out. macOS 27.3 respects
+// the protection again, but Apple does not document it.
 const sckCapturesEverything = ctx.isMac && Number(require('os').release().split('.')[0]) >= 24;
+
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+function openControls(s, bounds, options) {
+  const { indicator: look, indicatorPosition: position } = s.indicator;
+  s.controls = ui.createControls({ hasMic: s.hasMic, mode: s.target.mode, look, position }, bounds, options);
+}
+
+// Where the indicator would be recorded, it is opened before the capture, which leaves it out.
+async function prepareIndicator(s) {
+  const { indicator = 'bar', indicatorPosition = 'bottom' } = ctx.settings.get('recording');
+  s.indicator = { indicator, indicatorPosition };
+  if (indicator === 'none') return;
+  const { target } = s;
+  const bounds = ui.controlsBounds({ display: target.display, region: target.global, position: indicatorPosition });
+  s.indicator.bounds = bounds;
+  if (!sckCapturesEverything || s.opts.test || target.mode === 'window' || !overlaps(bounds, target.global || target.display.bounds)) return;
+  s.indicator.recorded = true;
+  if (!windowCapture.available()) return;
+  openControls(s, bounds, { concealed: true });
+  const win = s.controls;
+  await new Promise((resolve) => {
+    win.once('show', resolve);
+    win.once('closed', resolve);
+  });
+  if (!win.isDestroyed()) s.hiddenWindowIds = [Number(win.getMediaSourceId().split(':')[1])];
+}
+
+function showIndicator(s) {
+  const { indicator, indicatorPosition: position, recorded, bounds } = s.indicator;
+  if (indicator === 'none') return;
+  if (!recorded) return openControls(s, bounds);
+  if (s.hiddenWindowIds) return ui.revealControls(s.controls);
+  // The capture cannot leave the indicator out: another display, or none at all.
+  const other = screen.getAllDisplays().find((d) => String(d.id) !== String(s.target.display.id));
+  if (other) openControls(s, ui.controlsBounds({ display: other, position }));
+  else ctx.notify(ctx.t('recorder.notify.controlsHidden'), ctx.t('recorder.notify.controlsHiddenBody'));
+}
 
 function showRecordingUi(s) {
   const { target } = s;
-  if (!ctx.settings.get('recording.hideControlsWhileRecording')) {
-    let bounds = ui.controlsBounds({ display: target.display, region: target.global });
-    if (target.mode === 'screen' && sckCapturesEverything) {
-      const other = screen.getAllDisplays().find((d) => String(d.id) !== String(target.display.id));
-      bounds = other ? ui.controlsBounds({ display: other }) : null;
-      if (!bounds) ctx.notify(ctx.t('recorder.notify.controlsHidden'), ctx.t('recorder.notify.controlsHiddenBody'));
-    }
-    if (bounds) s.controls = ui.createControls({ hasMic: s.hasMic, mode: target.mode }, bounds);
-  }
+  showIndicator(s);
   const b = target.display.bounds;
   const g = target.global;
   const coversDisplay = g && g.width >= b.width - 2 && g.height >= b.height - 2;
@@ -600,7 +633,7 @@ function stopClicks(s) {
 }
 
 function onClick(s, click) {
-  if (s.phase !== 'recording' || ui.overControls(s.controls, click)) return;
+  if (s.phase !== 'recording' || ui.overControls(s.controls)) return;
   sendWorker(s, 'click', { click });
 }
 
@@ -650,8 +683,10 @@ function captureWindow(s, on) {
   s.stopWindowCapture = null;
   s.windowCaptureEnded = null;
   if (!on) return;
-  const { capture, fps } = s.workerParams;
-  const options = { windowId: windowIdOf(s.target), scale: capture.maxWidth / s.target.windowSize.width, fps };
+  const { capture, display, fps } = s.workerParams;
+  const options = s.hiddenWindowIds
+    ? { displayId: s.target.display.id, hiddenWindowIds: s.hiddenWindowIds, scale: capture.maxWidth / display.width, fps }
+    : { windowId: windowIdOf(s.target), scale: capture.maxWidth / s.target.windowSize.width, fps };
   const stopCapture = windowCapture.start(s.worker.webContents, options, (reason) => {
     if (s.stopWindowCapture !== stopCapture) return;
     // Without a first frame the worker still switches to Chromium; see startSession for the rest.
@@ -676,6 +711,11 @@ function onWorkerEvent(s, evt) {
     case 'ended':
       return onSourceEnded(s, evt.reason);
     case 'window-capture':
+      if (!evt.on && s.hiddenWindowIds) {
+        // Chromium takes over, and it would record the indicator.
+        ui.closeWindow(s.controls);
+        s.controls = s.hiddenWindowIds = null;
+      }
       return captureWindow(s, evt.on);
     case 'error': {
       const err = Object.assign(new Error(evt.message || 'recording error'), { code: evt.code || 'capture' });
@@ -1124,6 +1164,10 @@ function register() {
     else if (action === 'mute') setMicMuted(true);
     else if (action === 'unmute') setMicMuted(false);
     return snapshot();
+  });
+
+  handle('recorder:controls-hover', (e, rect) => {
+    if (rec?.controls?.webContents === e.sender) ui.hoverControls(rec.controls, rect);
   });
 
   // Result window = video editor (also for any video file)

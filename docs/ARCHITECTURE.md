@@ -258,11 +258,17 @@ The core tray and hotkey modules call these functions and listen to `events`.
   `-ss/-t`. Several are joined in a filter graph on a constant frame grid so sound and picture
   stay equally long. `exportMode` tells whether everything is copied, only the audio is encoded,
   or the video is encoded too.
+  A new recording opens with `fresh`. "Save as" then moves an untouched one, and after an edited
+  export the full recording goes to the Trash when the editor closes, unless the user keeps it.
   `openVideoEditor(file)` opens an existing video. Choose "Open video..." in the tray menu.
 - During recording, show a small floating control bar with a timer and controls for pause,
-  resume, stop, microphone mute, and discard. Draw a click-through dashed frame around the
+  resume, stop, microphone mute, and discard. `recording.indicator` can fold it into a pulsing
+  dot or hide it, and `recording.indicatorPosition` places it. Main watches the pointer leave
+  the bar, because a page gets no mouse events over a draggable area. Draw a click-through dashed frame around the
   recorded region. Call `setContentProtection(true)` on all recorder windows to keep them
-  out of the recording. Keep `powerSaveBlocker` active.
+  out of the recording. ScreenCaptureKit of macOS 15 ignores that protection, so where the bar
+  would lie in the recorded area, Kadr opens it transparent before the capture starts and
+  captures the display with `native/mac/window-capture`, which leaves the bar out. Keep `powerSaveBlocker` active.
 - The core module `src/main/ffmpeg.js` provides `ffmpegPath()` and `run(args, { onStderr })`, which returns a Promise.
   The latter returns a Promise.
 

@@ -457,6 +457,10 @@ const TABS = {
         ),
         row('settings.rec.countdown', number('recording.countdown', { min: 0, max: 10 })),
       ]),
+      group('settings.group.indicator', [
+        row('settings.rec.indicator', segmented('recording.indicator', ['bar', 'dot', 'none'].map((v) => [v, t(`settings.rec.indicator.${v}`)])), 'settings.rec.indicatorHint'),
+        row('settings.rec.indicatorPosition', select('recording.indicatorPosition', ['bottom', 'bottom-left', 'bottom-right', 'top', 'top-left', 'top-right'].map((v) => [v, t(`settings.rec.indicatorPosition.${v}`)]))),
+      ]),
       group('settings.group.audio', [
         row('settings.rec.mic', toggle('recording.mic')),
         row('settings.rec.micDevice', select('recording.micDeviceId', await micOptions())),

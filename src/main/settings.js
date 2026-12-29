@@ -131,7 +131,8 @@ function baseDefaults() {
       lastWindowName: '',
       lastRegion: null, // { displayId, x, y, width, height } in DIP
       afterRecording: 'preview', // preview | reveal | none
-      hideControlsWhileRecording: false,
+      indicator: 'bar', // bar | dot | none: what shows that a recording is on
+      indicatorPosition: 'bottom', // bottom | top | bottom-left | bottom-right | top-left | top-right
     },
   };
 }

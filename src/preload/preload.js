@@ -69,6 +69,7 @@ const CHANNELS = {
     "preview:save",
     "recorder:chunk",
     "recorder:control",
+    "recorder:controls-hover",
     "recorder:delete",
     "recorder:editor-info",
     "recorder:editor-open",
@@ -102,7 +103,6 @@ const CHANNELS = {
     "win:focus",
     "win:hide",
     "win:params",
-    "win:set-ignore-mouse",
     "win:show"
   ],
   "send": [
@@ -117,6 +117,7 @@ const CHANNELS = {
     "overlay:reset",
     "overlay:start",
     "recorder:cmd",
+    "recorder:controls-left",
     "recorder:countdown-go",
     "recorder:export-progress",
     "recorder:level",

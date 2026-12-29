@@ -1,5 +1,12 @@
 # Kadr changelog
 
+## Unreleased
+
+- Save a new recording under another name and only that file stays. An untouched recording is moved to the place you choose. After an edited export, the full recording goes to the Trash when you close the editor, unless you keep it.
+- Translate in 56 languages on your computer, offline. Kadr detects the language of a screenshot and offers to download its pack. Manage packs in the new **Translation** settings. The open packs come from Mozilla, and they replace the languages that macOS downloaded for Kadr. Translation now also works offline on Windows and on macOS versions before 26.
+- Choose how a recording is shown on the screen: the control bar, a softly pulsing red dot, or nothing. Put it at the top, at the bottom, or in a corner. Point at the dot to open the controls. On macOS, the indicator now also stays on the screen while you record your only display, and the video does not contain it.
+- Star screenshots and recordings in the library. Favorites are never removed automatically, do not count toward the limit, and have a filter of their own.
+
 ## 1.0.21, 26 December 2026
 
 - Highlighted clicks no longer leave pieces of the yellow ring in a video when the picture on the screen does not change.

@@ -51,9 +51,9 @@ async function desktopTrack() {
   return stream.getVideoTracks()[0];
 }
 
-// macOS: main captures the window itself (main/recording/window-capture.js). No picture comes
-// from a window that is minimized or on another desktop; Chromium can record those.
-async function windowTrack() {
+// macOS: main captures the window or the display itself (main/recording/window-capture.js). No
+// picture comes from a window that is minimized or on another desktop; Chromium can record those.
+async function ownTrack() {
   const gen = new MediaStreamTrackGenerator({ kind: 'video' });
   const writer = gen.writable.getWriter();
   const first = new Promise((resolve) => {
@@ -64,7 +64,7 @@ async function windowTrack() {
   });
   report('window-capture', { on: true });
   if (await Promise.race([first, delay(3000)])) return gen;
-  console.warn('[worker] no frames from the window capture, using Chromium');
+  console.warn('[worker] no frames from the native capture, using Chromium');
   report('window-capture', { on: false });
   gen.stop();
   return desktopTrack();
@@ -382,7 +382,7 @@ function chooseMime(w, h, audio) {
 async function prepare() {
   let source;
   try {
-    source = P.test ? testTrack() : await (P.windowCapture ? windowTrack() : desktopTrack());
+    source = P.test ? testTrack() : await (P.ownCapture ? ownTrack() : desktopTrack());
   } catch (e) {
     throw new StageError(e.name === 'NotAllowedError' ? 'screen-permission' : 'capture', e);
   }

@@ -75,7 +75,7 @@ function main() {
     ctx.modules.recording.register();
     const recorder = ctx.modules.recording;
     ctx.settings.set({ library: { enabled: false }, recording: { saveFolder: path.join(tmp, 'video'), afterRecording: 'none',
-      hideControlsWhileRecording: true, mic: false, systemAudio: false, countdown: 0, fps: 60, resolution: 'original', highlightClicks: false } });
+      indicator: 'none', mic: false, systemAudio: false, countdown: 0, fps: 60, resolution: 'original', highlightClicks: false } });
 
     child = spawn(process.execPath, [__filename, '--target', tmp], { stdio: ['pipe', 'pipe', 'inherit'] });
     const sourceId = await new Promise((resolve) => {
@@ -87,9 +87,9 @@ function main() {
     const scale = screen.getPrimaryDisplay().scaleFactor;
     await wait(1000);
 
-    async function record(during) {
+    async function record(during, source = { mode: 'window', sourceId }) {
       const recording = new Promise((resolve) => recorder.events.on('state', (s) => s.status === 'recording' && resolve()));
-      const started = await recorder._dev.start({ mode: 'window', sourceId });
+      const started = await recorder._dev.start(source);
       assert.deepEqual(started, { ok: true });
       await recording;
       const saved = await during();
@@ -157,6 +157,40 @@ function main() {
       });
       assert(ended.frames > 10);
       console.log('PASS closing the window ends and saves the recording');
+
+      // Kadr's own window fills the recorded region, and the indicator lies over it.
+      const area = screen.getPrimaryDisplay().workArea;
+      const cover = new BrowserWindow({ x: area.x, y: area.y, width: W, height: H, frame: false, roundedCorners: false, alwaysOnTop: true, focusable: false, show: false, backgroundColor: '#00a000' });
+      cover.setAlwaysOnTop(true, 'pop-up-menu');
+      cover.showInactive();
+      const region = { mode: 'region', region: { displayId: screen.getPrimaryDisplay().id, x: area.x - screen.getPrimaryDisplay().bounds.x, y: area.y - screen.getPrimaryDisplay().bounds.y, width: W, height: H } };
+      const ownCapture = require('../../src/main/recording/window-capture');
+      const { start } = ownCapture;
+      for (const look of ['dot', 'bar']) {
+        for (const leftOut of [true, false]) {
+          ctx.settings.set({ recording: { indicator: look, indicatorPosition: 'top-left' } });
+          ownCapture.start = (wc, options, onEnd) => start(wc, leftOut ? options : { ...options, hiddenWindowIds: [] }, onEnd);
+          let seen;
+          const video = await record(async () => {
+            const { controls } = recorder._dev.session();
+            controls.setContentProtection(false); // some systems leave a protected window out by themselves
+            await wait(1200);
+            assert(controls.isVisible() && controls.getOpacity() === 1);
+            seen = await controls.webContents.executeJavaScript('document.querySelector("#led").getBoundingClientRect().toJSON()');
+            if (leftOut && process.env.KADR_SHOTS) fs.writeFileSync(path.join(process.env.KADR_SHOTS, `${look}.png`), (await controls.webContents.capturePage()).toPNG());
+            return recorder.stop();
+          }, region);
+          const [px, py] = [seen.x + seen.width / 2, seen.y + seen.height / 2].map(Math.round);
+          assert(video.frames > 0);
+          let visible = 0;
+          for (let f = 0; f < video.frames; f++) if (!green(video.pixel(f, px, py))) visible++;
+          if (leftOut) assert.equal(visible, 0, `the ${look} is in the video`);
+          else assert(visible > 0, `this check cannot see the ${look}`);
+          assert(green(video.pixel(video.frames - 1, 500, 300)), 'other windows of Kadr are recorded');
+        }
+      }
+      cover.destroy();
+      console.log('PASS the indicator lies in the recorded area and is not in the video');
       finish(0);
     } catch (e) {
       console.error(e);

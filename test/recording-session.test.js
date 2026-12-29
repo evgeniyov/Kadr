@@ -48,6 +48,7 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
   const clicks = { starts: [], stops: 0, listener: null };
   const workerParams = [];
   const entered = deferred(), release = deferred(), handlers = {}, sinks = [], notices = [], commands = [];
+  const pointer = { overControls: false };
   const audio = { starts: 0, stops: 0, active: false };
   let serial = 0;
   const makeWindow = () => {
@@ -69,8 +70,7 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
     displayById: () => screenOf,
     isMac, isWin: !isMac, paths: { recordings: '/synthetic' }, newId: () => `session${++serial}`,
     t: (key) => key, notify: (...args) => notices.push(args), handle: (key, fn) => { handlers[key] = fn; },
-    settings: { get: (key) => key === 'recording' ? { countdown: 0, systemAudio: stage.startsWith('audio'), mic: stage === 'permission', highlightClicks }
-      : key === 'recording.hideControlsWhileRecording' ? true : null, set() {} },
+    settings: { get: (key) => key === 'recording' ? { countdown: 0, systemAudio: stage.startsWith('audio'), mic: stage === 'permission', highlightClicks, indicator: 'none' } : null, set() {} },
     modules: { native: {
       listWindows: async () => windows,
       capabilities: () => ({ systemAudio: true, mouseClicks: stage !== 'clicks-unsupported' }),
@@ -137,12 +137,12 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
         }));
         return win;
       },
-      overControls: (win, { x }) => x === 13,
+      overControls: () => pointer.overControls,
       closeWindow: (win) => { if (win && !win.isDestroyed()) win.close(); },
     },
   });
   api.register();
-  return { api, entered: entered.promise, release, sinks, audio, clicks, notices, commands, workerParams, captures, handlers,
+  return { api, entered: entered.promise, release, sinks, audio, clicks, notices, commands, workerParams, captures, handlers, pointer,
     start: (input = { mode: 'screen' }) => handlers['recorder:start']({}, input) };
 }
 
@@ -239,7 +239,7 @@ for (const [name, setup, input, expected] of [
 test('macOS window frames start on the request of the worker, at the capture scale, and stop with it', async () => {
   const h = sessionHarness('normal', { screenOf: retina, windows: [gameWindow], windowCapture: true });
   assert.equal((await h.start({ mode: 'window', sourceId: 'window:7:0', resolution: 720 })).ok, true);
-  assert.equal(h.workerParams[0].windowCapture, true);
+  assert.equal(h.workerParams[0].ownCapture, true);
   const s = h.api._dev.session();
   const report = (on) => h.handlers['recorder:worker-event']({ sender: s.worker.webContents }, { type: 'window-capture', on, sessionId: s.id });
   report(true);
@@ -273,7 +273,7 @@ test('only a listed macOS window uses the window capture module', async () => {
     const h = sessionHarness('normal', { ...setup, windowCapture: true });
     await h.start(input);
     await h.api.cancel();
-    assert.equal(h.workerParams[0].windowCapture, false);
+    assert.equal(h.workerParams[0].ownCapture, false);
   }
 });
 
@@ -314,7 +314,9 @@ test('clicks reach the worker only while recording and not from the recording co
   const h = await recordClicks('clicks');
   const { listener } = h.clicks;
   listener({ x: 1, y: 1 });
+  h.pointer.overControls = true;
   listener({ x: 13, y: 1 });
+  h.pointer.overControls = false;
   h.api.pause();
   listener({ x: 2, y: 1 });
   h.api.resume();

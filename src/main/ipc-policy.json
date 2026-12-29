@@ -135,14 +135,15 @@
     "invoke": [
       "app:locale",
       "recorder:control",
+      "recorder:controls-hover",
       "recorder:get-state",
       "settings:get",
       "win:close",
-      "win:params",
-      "win:set-ignore-mouse"
+      "win:params"
     ],
     "send": [],
     "on": [
+      "recorder:controls-left",
       "recorder:level",
       "recorder:state",
       "settings:changed"

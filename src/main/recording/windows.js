@@ -8,8 +8,8 @@ const ctx = require('../context');
 
 const KIND = 'recorder';
 const PANEL_SIZE = { width: 640, height: 628 };
-// Control bar window: the pill (PILL_H incl. shadow margin) sits at the bottom; the
-// transparent space above it is click-through and only hosts tooltips.
+// Control bar window: the pill (PILL_H incl. shadow margin) sits at the bottom, or at the top
+// of the display; the rest is transparent, click-through and only hosts tooltips.
 const BAR_SIZE = { width: 340, height: 104 };
 const PILL_H = 60;
 const FRAME_PAD = 5; // frame border sits this many DIP outside the recorded area
@@ -107,30 +107,28 @@ function createCountdown({ seconds, center }) {
   return win;
 }
 
-// Pill at the bottom-centre of the display, or right below / above a recorded region.
-function controlsBounds({ display, region }) {
+// The pill with the controls, or the dot that opens it. position: bottom, top or a corner of the
+// display. For a region, "bottom" is right below or above it.
+function controlsBounds({ display, region, position = 'bottom' }) {
   const wa = display.workArea;
   const { width: W, height: H } = BAR_SIZE;
   const clampX = (x) => Math.max(wa.x + 4, Math.min(x, wa.x + wa.width - W - 4));
   const at = (x, pillY) => round({ x, y: pillY - (H - PILL_H), width: W, height: H });
-  if (region) {
+  if (region && position === 'bottom') {
     const x = clampX(region.x + region.width / 2 - W / 2);
     const below = region.y + region.height + FRAME_PAD;
     if (below + PILL_H <= wa.y + wa.height) return at(x, below);
     const above = region.y - FRAME_PAD - PILL_H;
     if (above - (H - PILL_H) >= wa.y) return at(x, above);
   }
-  return at(clampX(wa.x + (wa.width - W) / 2), wa.y + wa.height - PILL_H - 16);
+  const x = position.endsWith('left') ? wa.x : position.endsWith('right') ? wa.x + wa.width - W : clampX(wa.x + (wa.width - W) / 2);
+  if (position.startsWith('top')) return round({ x, y: wa.y, width: W, height: H });
+  return at(x, wa.y + wa.height - PILL_H - (position === 'bottom' ? 16 : 0));
 }
 
-// Is this global point on the pill of the control bar?
-function overControls(win, { x, y }) {
-  if (!win || win.isDestroyed() || !win.isVisible()) return false;
-  const b = win.getBounds();
-  return x >= b.x && x < b.x + b.width && y >= b.y + b.height - PILL_H && y < b.y + b.height;
-}
-
-function createControls(params, bounds) {
+// concealed: on the screen but transparent until revealControls(), so that a capture which
+// starts before the recording can already leave this window out.
+function createControls(params, bounds, { concealed = false } = {}) {
   const win = ctx.createWindow(KIND, {
     page: 'recorder/controls',
     params,
@@ -139,11 +137,40 @@ function createControls(params, bounds) {
     ...bounds,
   });
   win.setAlwaysOnTop(true, 'screen-saver');
-  win.setIgnoreMouseEvents(true, { forward: true }); // the page re-enables it over the pill
+  win.setIgnoreMouseEvents(true, { forward: true }); // see hoverControls
+  if (concealed) win.setOpacity(0);
   protect(win, { overlay: true });
   win.once('ready-to-show', () => !win.isDestroyed() && win.showInactive());
   return win;
 }
+
+const revealControls = (win) => win.setOpacity(1);
+
+// The control window is click-through except while the pointer is over the pill. The page says
+// when the pointer gets there; the way out is watched here, because a page does not see the
+// pointer over a draggable area. rect is the pill in window coordinates.
+const hovers = new WeakMap(); // window → { rect, timer }
+
+function hoverControls(win, rect) {
+  const known = hovers.get(win);
+  if (known) return void (known.rect = rect);
+  const hover = { rect };
+  hover.timer = setInterval(() => {
+    if (!win.isDestroyed()) {
+      const p = screen.getCursorScreenPoint(), b = win.getBounds(), r = hover.rect;
+      const x = p.x - b.x - r.x, y = p.y - b.y - r.y;
+      if (x >= -4 && y >= -4 && x < r.width + 4 && y < r.height + 4) return;
+      win.setIgnoreMouseEvents(true, { forward: true });
+      win.webContents.send('recorder:controls-left');
+    }
+    clearInterval(hover.timer);
+    hovers.delete(win);
+  }, 150);
+  hovers.set(win, hover);
+  win.setIgnoreMouseEvents(false);
+}
+
+const overControls = (win) => !!win && hovers.has(win);
 
 function createFrame(globalRect, params) {
   const b = round({
@@ -228,6 +255,8 @@ module.exports = {
   createCountdown,
   createControls,
   controlsBounds,
+  revealControls,
+  hoverControls,
   overControls,
   createFrame,
   createEditor,

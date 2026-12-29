@@ -20,12 +20,12 @@ function harness(t, failure = null, library = undefined) {
     stop: async () => ({ path: sysPath, startedAt: Date.now() }),
   } };
   const display = { id: 1, bounds: { x: 0, y: 0, width: 160, height: 90 }, scaleFactor: 1 };
-  const rs = { saveFolder: saved, fileNameTemplate: 'recording', countdown: 0, systemAudio: true, format: 'mp4' };
+  const rs = { saveFolder: saved, fileNameTemplate: 'recording', countdown: 0, systemAudio: true, format: 'mp4', indicator: 'none' };
   const ctx = {
     isMac: true, paths: { recordings }, newId: () => `id${++serial}`,
     handle: (name, fn) => { handlers[name] = fn; }, t: (key) => key, notify() {}, modules: { native, library },
     settings: { defaults: { recording: rs }, get: (key) => key === 'recording' ? rs
-      : key === 'recording.afterRecording' ? 'none' : key === 'recording.hideControlsWhileRecording' ? true : null, set() {} },
+      : key === 'recording.afterRecording' ? 'none' : null, set() {} },
     formatFileName: (s) => s, uniquePath: (folder, base, ext) => path.join(folder, `${base}.${ext}`),
   };
   const post = {

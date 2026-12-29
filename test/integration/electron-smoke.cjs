@@ -436,7 +436,7 @@ async function recordingResolution() {
     fakeSources: true, fakeDevices: true, permissions: { screen: 'granted', microphone: 'granted' },
   });
   ctx.settings.set({ recording: {
-    saveFolder: path.join(tmp, 'video'), afterRecording: 'none', hideControlsWhileRecording: true,
+    saveFolder: path.join(tmp, 'video'), afterRecording: 'none', indicator: 'none',
     mic: false, systemAudio: false, countdown: 0,
   } });
   const selector = "document.querySelector('#recording-resolution')";
@@ -479,6 +479,36 @@ async function recordingResolution() {
     region: { displayId: screen.getPrimaryDisplay().id, x: 80, y: 40, width: 480, height: 320 },
   }, [720, 480]);
   settings.destroy();
+}
+
+// The dot opens under the pointer, folds when it leaves, and clicks on it draw no ring.
+async function recordingDot() {
+  const recorder = ctx.modules.recording;
+  ctx.settings.set({ recording: { indicator: 'dot', indicatorPosition: 'top-right' } });
+  const cursor = screen.getCursorScreenPoint;
+  const started = new Promise((resolve) => recorder.events.on('state', (s) => s.status === 'recording' && resolve()));
+  assert.deepEqual(await recorder._dev.start({ mode: 'screen', testDisplay: { width: 640, height: 400 } }), { ok: true });
+  await started;
+  try {
+    const { controls } = recorder._dev.session();
+    const { workArea } = screen.getPrimaryDisplay();
+    const b = controls.getBounds();
+    assert.deepEqual([b.x + b.width, b.y], [workArea.x + workArea.width, workArea.y]);
+    await until(controls, "document.body.classList.contains('folded')");
+    screen.getCursorScreenPoint = () => ({ x: b.x + b.width - 25, y: b.y + 25 });
+    await controls.webContents.executeJavaScript("document.querySelector('#led').dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))");
+    await wait(400);
+    assert.equal(await controls.webContents.executeJavaScript("document.body.classList.contains('folded')"), false);
+    assert.equal(require('../../src/main/recording/windows').overControls(controls), true);
+    screen.getCursorScreenPoint = () => ({ x: b.x - 200, y: b.y + 300 });
+    await until(controls, "document.body.classList.contains('folded')");
+    assert.equal(require('../../src/main/recording/windows').overControls(controls), false);
+  } finally {
+    screen.getCursorScreenPoint = cursor;
+    await recorder.cancel();
+    ctx.settings.set({ recording: { indicator: 'none' } });
+  }
+  console.log('PASS the recording dot opens under the pointer and folds again');
 }
 
 // Fake clicks on the synthetic source: the ring sits on the click, grows, fades and is gone
@@ -755,7 +785,7 @@ app.whenReady().then(async () => {
   console.log('PASS video editor playback and byte-range seek response');
   await removeParts(videoWin, clip);
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, clickRings, languagePacks, resetHotkeys, updateCheck, delayedCountdown]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, recordingDot, clickRings, languagePacks, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');
