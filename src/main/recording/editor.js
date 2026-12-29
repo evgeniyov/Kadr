@@ -63,7 +63,8 @@ async function describe(file) {
   return { file, name: path.basename(file), size: st.size, ...info };
 }
 
-async function openVideoEditor(filePath, { raw = false } = {}) {
+// fresh: Kadr saved this recording by itself a moment ago, so "Save as" decides where it stays.
+async function openVideoEditor(filePath, { raw = false, fresh = false } = {}) {
   const file = path.resolve(String(filePath || ''));
   let info;
   try {
@@ -79,12 +80,24 @@ async function openVideoEditor(filePath, { raw = false } = {}) {
   const win = ui.createEditor({ ...info, raw, platform: process.platform });
   ctx.grantPath(win.webContents, file);
   const id = win.webContents.id;
-  editors.set(id, { win, file, raw, job: null });
+  editors.set(id, { win, file, raw, fresh, original: null, job: null });
   win.on('closed', () => {
-    editors.get(id)?.job?.abort();
+    const ed = editors.get(id);
+    ed?.job?.abort();
     editors.delete(id);
+    if (ed?.original) discardOriginal(ed.original);
   });
   return win;
+}
+
+// The full recording behind an edited "Save as". It can be restored from the Trash.
+async function discardOriginal(file) {
+  try {
+    await shell.trashItem(file);
+    ctx.modules.library?.removeRecording(file);
+  } catch (err) {
+    console.warn('[recorder] the original recording stays', err.message);
+  }
 }
 
 function editorOf(sender) {
@@ -93,7 +106,7 @@ function editorOf(sender) {
 
 // ---- export --------------------------------------------------------------------------
 
-async function chooseTarget(sender, ed, format, target) {
+async function chooseTarget(sender, ed, format, target, untouched) {
   const f = plan.FORMATS[format];
   const dir = path.dirname(ed.file);
   const base = path.basename(ed.file, path.extname(ed.file));
@@ -103,7 +116,7 @@ async function chooseTarget(sender, ed, format, target) {
   }
   const copyBase = `${base} ${t('recorder.editor.suffix')}`;
   if (target !== 'saveAs') return { copyTo: { dir, base: copyBase, ext: f.ext } };
-  const suggested = ctx.uniquePath(dir, copyBase, f.ext);
+  const suggested = untouched ? path.join(dir, `${base}.${f.ext}`) : ctx.uniquePath(dir, copyBase, f.ext);
   const res = await dialog.showSaveDialog(BrowserWindow.fromWebContents(sender), {
     defaultPath: suggested,
     filters: [{ name: f.label, extensions: [f.ext] }],
@@ -156,9 +169,20 @@ async function runExport(sender, rawSpec, target) {
     ac.signal.throwIfAborted();
     if (spec.audioTrack > 0 && !src.audioTracks?.[spec.audioTrack]) return { error: 'failed', message: t('recorder.error.audioTrack') };
     if (plan.FORMATS[spec.format].kind === 'audio' && !src.audio) return { error: 'no-audio' };
-    const dest = await chooseTarget(sender, ed, spec.format, target);
+    const untouched = ed.fresh && plan.isUntouched(src, spec, ed.file);
+    const dest = await chooseTarget(sender, ed, spec.format, target, untouched);
     ac.signal.throwIfAborted();
     if (dest.error || dest.cancelled) return dest;
+
+    const moves = ed.fresh && target === 'saveAs' && !dest.replace && plan.FORMATS[spec.format].kind === 'video';
+    if (moves && untouched) {
+      const from = ed.file;
+      await post.moveFile(from, dest.final);
+      Object.assign(ed, { file: dest.final, fresh: false, original: null });
+      ctx.grantPath(sender, dest.final);
+      ctx.modules.library?.moveRecording(from, dest.final).catch((err) => console.warn('[recorder] library entry not moved', err));
+      return { path: dest.final, name: path.basename(dest.final), size: (await fs.promises.stat(dest.final)).size, moved: true, ...src };
+    }
 
     // Encode next to the destination on the same volume, hidden while in progress.
     const dir = dest.copyTo?.dir ?? path.dirname(dest.final);
@@ -193,10 +217,15 @@ async function runExport(sender, rawSpec, target) {
     ctx.grantPath(sender, file);
     const size = (await fs.promises.stat(file)).size;
     if (dest.replace) {
-      ed.raw = false;
+      Object.assign(ed, { raw: false, original: null });
       ctx.modules.library?.refreshRecording(file, out).catch((err) => console.warn('[recorder] library entry not refreshed', err));
     }
-    return { path: file, name: path.basename(file), size, replaced: !!dest.replace, copy, ...out };
+    if (moves) {
+      // More versions may follow, so the full recording goes only when the window closes.
+      ed.original = ed.file;
+      ctx.modules.library?.addRecording(file, out).catch((err) => console.warn('[recorder] export not in the library', err));
+    }
+    return { path: file, name: path.basename(file), size, replaced: !!dest.replace, copy, original: ed.original && path.basename(ed.original), ...out };
   } catch (err) {
     if (ac.signal.aborted) return { cancelled: true };
     console.error('[recorder] export failed', err);
@@ -240,7 +269,8 @@ function register() {
       const info = await describe(path.resolve(file));
       if (editorOf(e.sender) !== ed || e.sender.isDestroyed()) return { error: 'gone' };
       if (!info.video) return { error: 'not-video' };
-      Object.assign(ed, { file: info.file, raw: false });
+      if (ed.original) discardOriginal(ed.original);
+      Object.assign(ed, { file: info.file, raw: false, fresh: false, original: null });
       return info;
     } catch {
       return { error: 'not-video' };
@@ -253,6 +283,10 @@ function register() {
     return ed?.file ? { ...(await describe(ed.file).catch(() => ({}))), raw: ed.raw } : null;
   });
   handle('recorder:export', (e, spec, target) => runExport(e.sender, spec, target));
+  handle('recorder:keep-original', (e) => {
+    const ed = editorOf(e.sender);
+    if (ed) Object.assign(ed, { fresh: false, original: null });
+  });
   handle('recorder:export-cancel', (e) => editorOf(e.sender)?.job?.abort());
   handle('recorder:delete', (e) => deleteCurrent(e.sender));
   handle('recorder:file-exists', (e) => {

@@ -134,6 +134,14 @@ export function exportMode(src, spec, fast = false) {
 
 export const willStreamCopy = (src, spec) => exportMode(src, spec) === 'copy';
 
+// Whether the export would have the same content as the file it is made from.
+export function isUntouched(src, spec, file) {
+  const { start, end } = trimRange(src, spec);
+  return file.toLowerCase().endsWith(`.${FORMATS[spec.format].ext}`) && willStreamCopy(src, spec)
+    && start <= 0.001 && end >= (src.durationMs || 0) / 1000 - 0.001
+    && (!src.audio || (!spec.mute && !spec.audioTrack));
+}
+
 function videoFilterChain(src, spec) {
   const chain = [];
   const c = spec.crop;

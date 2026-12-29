@@ -508,14 +508,15 @@ async function attachVideo() {
 function showDone(res) {
   const box = $('#done');
   const title = res.replaced ? t('recorder.editor.replaced') : t('recorder.editor.saved', { name: res.name });
-  const actions = res.replaced
+  const note = res.original && el('div.done-note', el('span', t('recorder.editor.originalGoes')), el('button.btn.sm', { onclick: () => { kadr.invoke('recorder:keep-original'); note.remove(); } }, t('recorder.editor.keepOriginal')));
+  const actions = res.replaced || res.moved
     ? []
     : [
         el('button.btn.sm', { onclick: () => kadr.invoke('app:reveal', res.path) }, t('recorder.editor.show')),
         el('button.btn.sm', { onclick: () => kadr.invoke('app:open-path', res.path) }, t('recorder.editor.open')),
         plan.FORMATS[S.format].kind === 'video' ? el('button.btn.sm', { onclick: () => kadr.invoke('recorder:open-editor', res.path) }, t('recorder.editor.openInEditor')) : null,
       ];
-  box.replaceChildren(el('div.done-title', { title: res.path }, `${title} · ${formatBytes(res.size, t)}`), el('div.done-actions', actions));
+  box.replaceChildren(el('div.done-title', { title: res.path }, `${title} · ${formatBytes(res.size, t)}`), el('div.done-actions', actions), ...(note ? [note] : []));
   box.classList.remove('hidden');
 }
 
@@ -546,7 +547,7 @@ async function doExport(target) {
     res = { error: 'failed', message: e.message };
   }
   setExporting(false);
-  if (res?.replaced) {
+  if (res?.replaced || res?.moved) {
     const info = await kadr.invoke('recorder:editor-info');
     if (info) await loadSource(info);
     return showDone(res);

@@ -960,7 +960,7 @@ async function announce(file, { raw = false, recovered = false, note = null } = 
   addToLibrary(file, info);
   const after = ctx.settings.get('recording.afterRecording');
   if (after === 'reveal') shell.showItemInFolder(file);
-  else if (after !== 'none') editor.openVideoEditor(file, { raw });
+  else if (after !== 'none') editor.openVideoEditor(file, { raw, fresh: true });
   return { path: file, raw, size, ...info };
 }
 

@@ -257,7 +257,7 @@ function clearAll() {
 async function prune(protectedId) {
   const { maxItems, keepDays } = ctx.settings.get('library');
   const now = Date.now();
-  const kept = items.filter((it) => !it.deleted);
+  const kept = items.filter((it) => !it.deleted && !it.favorite);
   const candidates = kept.filter((it) => it.id !== protectedId);
   const reserved = kept.length - candidates.length;
   const drop = [];
@@ -394,6 +394,24 @@ function refreshRecording(file, info) {
   });
 }
 
+// "Save as" moved the video of a new recording.
+function moveRecording(from, to) {
+  const it = items.find((x) => x.video === path.resolve(from));
+  if (!it) return Promise.resolve();
+  return mutateItem(it.id, async () => {
+    const video = path.resolve(to);
+    await removeIds(items.filter((x) => x !== it && x.video === video).map((x) => x.id));
+    it.video = video;
+    save();
+    checkFiles();
+    broadcast();
+  });
+}
+
+function removeRecording(file) {
+  return trackOperation(removeIds(items.filter((x) => x.video === path.resolve(file)).map((x) => x.id)));
+}
+
 const isFile = (file) => fs.promises.stat(file).then((st) => st.isFile(), () => false);
 
 // In the background: a disconnected network disk must not block the list.
@@ -526,6 +544,25 @@ function matches(it, words) {
   return words.every((word) => hay.includes(word));
 }
 
+function setFavorite(ids, on) {
+  const wanted = new Set([].concat(ids));
+  for (const it of items) {
+    if (!wanted.has(it.id)) continue;
+    if (on) it.favorite = true;
+    else delete it.favorite;
+  }
+  mutationVersion++;
+  save();
+  broadcast();
+}
+
+const KINDS = {
+  all: () => true,
+  screenshots: (it) => !it.video,
+  recordings: (it) => !!it.video,
+  favorites: (it) => !!it.favorite,
+};
+
 function byId(id) {
   const it = items.find((x) => x.id === id && !x.deleted);
   if (!it) throw new Error('not found');
@@ -573,7 +610,8 @@ function register() {
   ctx.handle('library:list', (e, { query = '', kind = 'all' } = {}) => {
     checkFiles();
     const words = query ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
-    return items.filter((it) => !it.deleted && (kind === 'all' || (kind === 'recordings') === !!it.video) && matches(it, words)).map(publicItem);
+    const wanted = KINDS[kind] || KINDS.all;
+    return items.filter((it) => !it.deleted && wanted(it) && matches(it, words)).map(publicItem);
   });
   // Replacement reserves the next version before writing pixels. Open after it finishes.
   // For recordings, open and reveal return false when the video is no longer there.
@@ -607,6 +645,7 @@ function register() {
     const data = await fs.promises.readFile(path.join(dir, it.file));
     ctx.modules.pin?.create({ data, scale: it.scale });
   });
+  ctx.handle('library:favorite', (e, ids, on) => setFavorite(ids, !!on));
   ctx.handle('library:delete', (e, ids) => deleteWithUndo(ids));
   ctx.handle('library:undo-delete', (e, batch) => undoDelete(batch));
   ctx.handle('library:clear', clearAll);
@@ -625,4 +664,4 @@ function register() {
   });
 }
 
-module.exports = { register, add, addRecording, refreshRecording, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };
+module.exports = { register, add, addRecording, refreshRecording, moveRecording, removeRecording, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };

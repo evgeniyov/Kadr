@@ -708,6 +708,16 @@ html:not([data-platform='darwin']) .layout {
   gap: 6px;
   margin-top: 6px;
 }
+.done-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--text-2);
+}
+.done-note span {
+  flex: 1;
+}
 body.exporting .side-scroll,
 body.exporting .transport,
 body.exporting .timeline,

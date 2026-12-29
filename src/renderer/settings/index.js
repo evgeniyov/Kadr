@@ -515,7 +515,7 @@ const TABS = {
       group('settings.group.library', [
         row('settings.libraryEnabled', toggle('library.enabled')),
         row('settings.libraryMax', number('library.maxItems', { min: 10, max: 100000, step: 10 })),
-        row('settings.libraryKeepDays', number('library.keepDays', { min: 0, max: 3650 })),
+        row('settings.libraryKeepDays', number('library.keepDays', { min: 0, max: 3650 }), 'settings.libraryKeepHint'),
       ]),
       el(
         'div',

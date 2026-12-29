@@ -196,6 +196,17 @@ main {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* The star of a favorite stays visible in its corner; the other buttons appear on hover. */
+.tile.favorite .tools {
+  opacity: 1;
+}
+.tile.favorite:not(:hover) .tools button:not(:first-child) {
+  visibility: hidden;
+}
+.tile.favorite .tools button:first-child svg {
+  fill: #ffcc00;
+  stroke: #ffcc00;
+}
 .empty {
   position: absolute;
   inset: 52px 0 0 0;
