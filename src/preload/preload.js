@@ -46,12 +46,9 @@ const CHANNELS = {
     "library:update-image",
     "native:capabilities",
     "native:ocr",
-    "native:prepare-translation",
     "native:remove-bg",
     "native:translate",
     "native:translate-list",
-    "native:translation-languages",
-    "native:translation-status",
     "native:web-translate",
     "overlay:cancel",
     "overlay:copy-color",
@@ -97,6 +94,10 @@ const CHANNELS = {
     "settings:get",
     "settings:reset",
     "settings:set",
+    "translation:cancel",
+    "translation:download",
+    "translation:packs",
+    "translation:remove",
     "win:close",
     "win:focus",
     "win:hide",
@@ -128,7 +129,8 @@ const CHANNELS = {
     "scroll:progress",
     "scroll:ready",
     "settings:changed",
-    "settings:tab"
+    "settings:tab",
+    "translation:progress"
   ]
 };
 

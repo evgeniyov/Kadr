@@ -32,13 +32,20 @@ test('hex colors containing zero channels keep black and saturated colors intact
   const { api } = imageHarness([]);
   assert.deepEqual(Array.from(api.parseColor('#000000')), [0, 0, 0]); assert.deepEqual(Array.from(api.parseColor('#ff0000')), [255, 0, 0]);
 });
-test('screen translation with missing models opens explicit setup without starting a download', async () => {
-  let prepared = 0, settings = 0;
+test('screen translation offers the missing pack and copies nothing when the user declines', async () => {
   const code = source('src/main/capture.js'); const start = code.indexOf('async function copyTranslation('); const end = code.indexOf('// Small centered countdown', start);
-  const run = vm.runInNewContext(code.slice(start, end) + ';copyTranslation;', { ctx: { t: (k) => k, notify() {}, modules: { translate: { translateText: async () => ({ error: 'not-installed' }), prepare: async () => { prepared++; } }, settingsWindow: { open: (tab) => { assert.equal(tab, 'capture'); settings++; } } } }, clip: { writeText: async () => {} } });
-  await run('Synthetic text'); assert.equal(prepared, 0); assert.equal(settings, 1);
+  for (const accepted of [false, true]) {
+    const copied = [], offered = []; let calls = 0;
+    const translate = {
+      translateText: async () => (calls++ ? { text: 'Перевод' } : { error: 'not-installed', missing: [{ code: 'ja', size: 1 }] }),
+      offerPacks: async (missing) => { offered.push(missing[0].code); return accepted; },
+    };
+    const run = vm.runInNewContext(code.slice(start, end) + ';copyTranslation;', { ctx: { t: (k) => k, notify() {}, modules: { translate } }, clip: { writeText: async (text) => copied.push(text) } });
+    await run('Synthetic text');
+    assert.deepEqual(offered, ['ja']); assert.deepEqual(copied, accepted ? ['Перевод'] : []);
+  }
 });
-test('a delayed translation-status response cannot replace a newer settings tab', async () => {
+test('a delayed response cannot replace a newer settings tab', async () => {
   const code = source('src/renderer/settings/index.js'); const a = code.indexOf('async function renderTab(id)'); const b = code.indexOf('const { params }', a); let finish, content;
   const render = vm.runInNewContext("let currentTab = 'general'; let renderGeneration = 0;" + code.slice(a, b) + ';renderTab;', { TABS: { capture: () => new Promise((r) => { finish = r; }), about: async () => ['about'] }, renderNav() {}, t: (k) => k, document: {}, $: (selector) => selector === '#content' ? { replaceChildren: (...nodes) => { content = nodes; } } : {} });
   const old = render('capture'); await render('about'); finish(['capture']); await old; assert.deepEqual(content, ['about']);
@@ -47,7 +54,7 @@ test('failed preparation re-enables the popover download button and reports the 
   let download, failed = false;
   const code = source('src/renderer/editor/ui/dialogs.js'); const a = code.indexOf('async function runTranslation('); const b = code.indexOf('// Resize dialog:', a);
   const el = (tag, attrs, ...children) => { const node = { tag, attrs, children, disabled: false, addEventListener() {} }; if (attrs?.onclick && tag === 'button.btn.primary') download = node; return node; };
-  const run = vm.runInNewContext(code.slice(a, b) + ';runTranslation;', { console: { warn() {} }, el, t: (k) => k, toast: (k) => { if (k === 'editor.ocr.setupFailed') failed = true; }, kadr: { invoke: async (channel) => { if (channel === 'native:translate') return { error: 'not-installed' }; throw new Error('synthetic setup error'); } } });
+  const run = vm.runInNewContext(code.slice(a, b) + ';runTranslation;', { console: { warn() {} }, el, t: (k) => k, toast: (k) => { if (k === 'editor.ocr.setupFailed') failed = true; }, kadr: { invoke: async (channel) => { if (channel === 'native:translate') return { error: 'not-installed', missing: [{ code: 'ja' }] }; } }, describePacks: () => '', percent: String, downloadPacks: async () => { throw new Error('synthetic setup error'); } });
   await run('Synthetic text', { classList: { remove() {} }, replaceChildren() {} }, {});
   await download.attrs.onclick({ currentTarget: download, target: {} }); assert.equal(download.disabled, false); assert.equal(failed, true);
 });

@@ -51,7 +51,6 @@ for arch in arm64 x86_64; do
     -sdk "$SDK" \
     -module-name KadrHelper \
     -module-cache-path "$WORK/module-cache" \
-    -Xlinker -weak_framework -Xlinker Translation \
     -o "$WORK/kadr-helper-$arch" \
     "${SOURCES[@]}"
 done

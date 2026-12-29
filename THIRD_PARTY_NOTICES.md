@@ -11,6 +11,12 @@ Kadr's code uses the [MIT License](LICENSE). Bundled components keep their own l
 | jsQR 1.4.0 | Apache-2.0, jsQR contributors. [Source](https://github.com/cozmo/jsQR) · [Exact npm license](https://unpkg.com/jsqr@1.4.0/LICENSE) |
 | koffi and the platform-specific `@koromix/koffi-*` packages 3.3.1 | MIT, copyright 2026 Niels Martignène. The Windows build uses `@koromix/koffi-win32-x64`. [Source](https://github.com/Koromix/koffi) · [Exact npm license](https://unpkg.com/koffi@3.3.1/LICENSE.txt) |
 
+## Translation
+
+`@browsermt/bergamot-translator` 0.4.9 translates recognized text on the computer. It uses MPL-2.0, copyright the Bergamot project contributors. The package is included unchanged, and its source is public. [Source](https://github.com/browsermt/bergamot-translator) · [npm package](https://www.npmjs.com/package/@browsermt/bergamot-translator/v/0.4.9) · [MPL-2.0 text](https://www.mozilla.org/MPL/2.0/)
+
+Kadr does not include language packs. It downloads the ones you choose from Mozilla's public storage. They use MPL-2.0, copyright Mozilla and the Firefox Translations contributors. [Source and model list](https://github.com/mozilla/translations)
+
 ## OCR
 
 Tesseract.js 7.0.0 and Tesseract.js Core 7.0.0 use Apache-2.0. The copyright holders are the Tesseract.js and Tesseract contributors. [Tesseract.js source](https://github.com/naptha/tesseract.js/tree/v7.0.0) · [Core source and build scripts](https://github.com/naptha/tesseract.js-core/tree/v7.0.0) · [Apache-2.0 text](docs/licenses/Apache-2.0.txt)

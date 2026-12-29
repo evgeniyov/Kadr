@@ -52,7 +52,7 @@ let stopping = false;
 
 // macOS: the helper stays running, so a screenshot hotkey never waits for it to start (about
 // a quarter of a second, and the frame would be grabbed that much later). Light it is ~25 MB;
-// once it has done heavy work (Vision, translation, audio) it is restarted fresh when idle.
+// once it has done heavy work (Vision, audio) it is restarted fresh when idle.
 const KEEP_WARM = process.platform === 'darwin';
 const LIGHT_CALLS = new Set(['hello', 'permissions', 'windows', 'captureDisplays', 'prepareCapture', 'captureWindow', 'scroll', 'requestScreenAccess', 'clicksStart', 'clicksStop']);
 let heavy = false;
@@ -277,37 +277,11 @@ async function permissions() {
   return backend.permissions(c);
 }
 
-// ---- translation ---------------------------------------------------------------------
-
-/** On-device translation is available (macOS 26+ with the helper). Sync. */
-function canTranslate() {
-  return u.macosMajor() >= 26 && !!platformBackend()?.translate && capabilities().ocr;
+/** The language of a text ('en', 'zh-Hans', …) or null. macOS only. */
+async function detectLanguage(text) {
+  if (!platformBackend()?.detectLanguage || !capabilities().ocr) throw u.unsupported('language detection');
+  return (await backend.detectLanguage(getClient(), text)).language;
 }
-
-const translation = {
-  /** → language codes this Mac can translate to ('ru', 'pt-PT', 'zh-TW', …). */
-  async languages() {
-    if (!canTranslate()) throw u.unsupported('translation');
-    return backend.translationLanguages(getClient());
-  },
-  async detect(text) {
-    if (!canTranslate()) throw u.unsupported('translation');
-    return backend.detectLanguage(getClient(), text);
-  },
-  async status(from, to) {
-    if (!canTranslate()) return 'unsupported';
-    return backend.translationStatus(getClient(), from, to);
-  },
-  /** texts: string[] → string[] (same order). Rejects NOT_INSTALLED / UNSUPPORTED_PAIR. */
-  async translate(texts, from, to) {
-    if (!canTranslate()) throw u.unsupported('translation');
-    return backend.translate(getClient(), texts, from, to);
-  },
-  prepare(from, to, title, message) {
-    if (!canTranslate()) return Promise.resolve(false);
-    return backend.prepareTranslation(from, to, title, message);
-  },
-};
 
 /** macOS: request Screen Recording access (prompt + entry in System Settings) → granted? */
 async function requestScreenAccess() {
@@ -408,8 +382,7 @@ module.exports = {
   removeBackground,
   permissions,
   requestScreenAccess,
-  canTranslate,
-  translation,
+  detectLanguage,
   systemAudio,
   mouseClicks,
   shutdown,

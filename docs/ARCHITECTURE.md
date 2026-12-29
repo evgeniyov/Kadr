@@ -357,8 +357,12 @@ shutdown()
 - Before stream-copying an export, check the codec of every selected audio track. When both
   labelled Kadr audio sources are kept in a video export, preserve the default mix and both
   labelled source tracks.
-- Require explicit preparation of translation languages. After preparation succeeds, retry the
-  native in-image translation request once. Skip the interface check that prevents overlapping requests and reuse the text recognition result. Check the generation of settings responses and refresh model availability on focus.
+- Download a language pack only after the user asks for it or accepts the offer. After the download, retry the
+  native in-image translation request once. Skip the interface check that prevents overlapping requests and reuse the text recognition result.
+- `src/main/translation/packs.js` stores packs in `userData/translation/<code>`. `pack.json` is written last and marks a
+  complete pack. Every pack translates between one language and English, so other pairs use two packs.
+- The translation engine is a WebAssembly module in a worker thread. It has memory for one route (at most two models), so
+  another route starts a new worker, and an idle worker stops after two minutes.
 
 ## Editable library images
 

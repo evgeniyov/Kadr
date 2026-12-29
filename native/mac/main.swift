@@ -9,11 +9,6 @@ import Foundation
 
 signal(SIGPIPE, SIG_IGN)
 
-// One-shot mode: show the system prompt that downloads translation languages.
-if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--prepare-translation" {
-    runPrepareTranslation(arguments: Array(CommandLine.arguments.dropFirst(2)))
-}
-
 // Connect to the window server on the main thread before anything else: ScreenCaptureKit
 // and CoreGraphics assert (CGS_REQUIRE_INIT) when first used from a background thread.
 // `.prohibited` keeps the helper out of the Dock and the app switcher.
@@ -63,9 +58,6 @@ enum Router {
         case "permissions": return permissions()
         case "requestScreenAccess": return requestScreenAccess()
         case "detectLanguage": return try detectLanguage(args)
-        case "translationLanguages": return await translationLanguages()
-        case "translationStatus": return try await translationStatus(args)
-        case "translate": return try await translate(args)
         case "windows": return await listWindows(args)
         case "scroll": return try scroll(args)
         case "ocr": return try await onVisionQueue(retryingReaderErrors: true) { try recognizeText(args) }

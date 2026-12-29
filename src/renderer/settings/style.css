@@ -196,6 +196,14 @@ header h1 {
   background: var(--success);
 }
 
+.row progress {
+  width: 140px;
+  accent-color: var(--accent);
+}
+.pack-search .input {
+  width: 100%;
+}
+
 .swatches {
   display: flex;
   flex-wrap: wrap;

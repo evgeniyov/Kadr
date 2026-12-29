@@ -25,6 +25,7 @@
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
+    "@browsermt/bergamot-translator": "0.4.9",
     "jsqr": "^1.4.0",
     "koffi": "^3.3.1",
     "tesseract.js": "^7.0.0"

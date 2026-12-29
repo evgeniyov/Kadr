@@ -81,10 +81,9 @@ test('ocr: other languages are detected next to Russian and English', { skip }, 
   }
 });
 
-test('translation languages come from the system', { skip }, async (t) => {
-  if (!native.canTranslate()) return t.skip('needs macOS 26');
-  const codes = await native.translation.languages();
-  for (const code of ['ru', 'en', 'de', 'ja']) assert.ok(codes.includes(code), codes.join(' '));
+test('detectLanguage tells languages apart', { skip }, async () => {
+  assert.equal(await native.detectLanguage('Die Datei konnte nicht gespeichert werden'), 'de');
+  assert.equal(await native.detectLanguage('設定を変更するには許可が必要です'), 'ja');
 });
 
 test('barcodes: QR payload and box', { skip }, async () => {

@@ -78,7 +78,7 @@ test('filenames and extensions cannot escape the output directory or create exec
 });
 test('translation cancellation never opens a browser, explicit acceptance opens exactly once', async () => {
   const calls = []; let response = 1;
-  const tr = load('src/main/translate.js', { electron: { shell: { openExternal: (url) => calls.push(url) }, dialog: { showMessageBox: async () => ({ response }) } }, './context': { t: (k) => k, settings: { get: () => 'ru' } } });
+  const tr = load('src/main/translate.js', { electron: { shell: { openExternal: (url) => calls.push(url) }, dialog: { showMessageBox: async () => ({ response }) } }, './context': { t: (k) => k, settings: { get: () => 'ru' } }, './translation/packs': {}, './translation/engine': {} });
   assert.equal(await tr.openWeb('SYNTHETIC TEXT', 'ru'), false); assert.equal(calls.length, 0);
   response = 0; assert.equal(await tr.openWeb('SYNTHETIC TEXT', 'ru'), true); assert.equal(calls.length, 1); assert(calls[0].includes('SYNTHETIC%20TEXT'));
 });

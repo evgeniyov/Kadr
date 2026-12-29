@@ -383,26 +383,51 @@ async function libraryRecordings(clip) {
   console.log('PASS recording in the library: poster, filter, undo, open, missing file');
 }
 
-async function translationTargets() {
+async function languagePacks() {
+  // One small made-up pack instead of Mozilla's storage.
+  const { createHash } = require('node:crypto');
+  const { gzipSync } = require('node:zlib');
+  const models = Object.fromEntries([['uk', 'en'], ['en', 'uk']].map(([sourceLanguage, targetLanguage]) => [`${sourceLanguage}-${targetLanguage}`, [{
+    sourceLanguage, targetLanguage, releaseStatus: 'Release',
+    files: { model: { path: 'model', uncompressedSize: 5e7, uncompressedHash: createHash('sha256').update('model').digest('hex') }, lexicalShortlist: { path: 'lex' }, vocab: { path: 'vocab' } },
+  }]]));
+  const { net } = require('electron');
+  const realFetch = net.fetch;
+  net.fetch = async (url, options) => {
+    if (url.endsWith('/models.json')) return Response.json({ baseUrl: 'https://models.test', models });
+    if (!url.startsWith('https://models.test/')) return realFetch.call(net, url, options);
+    const body = gzipSync(url.split('/').at(-1));
+    return new Response(body, { headers: { 'content-length': String(body.length) } });
+  };
   ctx.modules.translate = require('../../src/main/translate');
   ctx.modules.translate.register();
-  ctx.modules.native = { canTranslate: () => true, translation: { languages: async () => ['en', 'ru', 'uk', 'zh', 'zh-TW'], status: async () => 'installed' } };
-  const select = "[...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'uk'))";
-  const settings = ctx.createWindow('settings', { show: false, params: { tab: 'capture' } });
+  const row = (code) => `[...document.querySelectorAll('[data-name]')].find((r) => r.dataset.name.startsWith('${code} '))`;
+  const press = (code) => `(${row(code)}).querySelector('button').click()`;
+  const packFile = path.join(ctx.paths.userData, 'translation', 'uk', 'pack.json');
+  const settings = ctx.createWindow('settings', { show: false, params: { tab: 'translate' } });
   try {
-    await until(settings, `!!(${select})`);
-    assert.equal(await settings.webContents.executeJavaScript(`${select}.value`), 'ru');
-    const names = await settings.webContents.executeJavaScript(`[...${select}.options].map((o) => o.textContent)`);
-    assert.equal(new Set(names).size, 5);
-    await settings.webContents.executeJavaScript(`{ const s = ${select}; s.value = 'uk'; s.dispatchEvent(new Event('change')); }`);
+    await until(settings, `!!(${row('uk')})`);
+    const js = (code) => settings.webContents.executeJavaScript(code);
+    assert.equal(await js("document.querySelector('select').value"), 'ru');
+    await js("{ const s = document.querySelector('select'); s.value = 'uk'; s.dispatchEvent(new Event('change')); }");
     for (let i = 0; i < 50 && ctx.settings.get('translateTo') !== 'uk'; i++) await wait(50);
     assert.equal(ctx.settings.get('translateTo'), 'uk');
-    await until(settings, `${select}?.value === 'uk'`);
+    await js(press('uk'));
+    await until(settings, `!!${row('uk')}.querySelector('.perm.ok')`);
+    assert(fs.existsSync(packFile));
+    await js(press('de'));
+    await until(settings, `!!document.querySelector('.toast') && ${row('de')}.querySelectorAll('button').length === 1`);
+    await js("{ const f = document.querySelector('[type=search]'); f.value = 'uk'; f.dispatchEvent(new Event('input')); }");
+    assert.equal(await js("[...document.querySelectorAll('[data-name]:not(.hidden)')].length"), 1);
+    await js(press('uk'));
+    await until(settings, `!${row('uk')}.querySelector('.perm.ok')`);
+    assert(!fs.existsSync(packFile));
   } finally {
     settings.destroy();
-    delete ctx.modules.native;
+    net.fetch = realFetch;
+    ctx.settings.set({ translateTo: 'ru' });
   }
-  console.log('PASS translation target is picked from the languages of the system');
+  console.log('PASS language packs are downloaded, found and deleted in the settings');
 }
 
 async function recordingResolution() {
@@ -730,7 +755,7 @@ app.whenReady().then(async () => {
   console.log('PASS video editor playback and byte-range seek response');
   await removeParts(videoWin, clip);
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, clickRings, translationTargets, resetHotkeys, updateCheck, delayedCountdown]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, clickRings, languagePacks, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

@@ -203,36 +203,8 @@ async function captureDisplays(client, { cursor, excludePid, excludeWindowIds })
   }));
 }
 
-// ---- translation (Apple Translation framework, macOS 26+) ---------------------------
-
 async function detectLanguage(client, text) {
   return client.call('detectLanguage', { text }, { timeout: 10000 });
-}
-
-async function translationLanguages(client) {
-  return (await client.call('translationLanguages', {}, { timeout: 15000 })).languages;
-}
-
-async function translationStatus(client, from, to) {
-  return (await client.call('translationStatus', { from, to }, { timeout: 15000 })).status;
-}
-
-async function translate(client, texts, from, to) {
-  return (await client.call('translate', { texts, from, to }, { timeout: 60000 })).texts;
-}
-
-// Shows macOS's own "download translation languages" prompt in a separate, short-lived
-// helper process → true when the languages are ready.
-function prepareTranslation(from, to, title, message) {
-  const bin = helperPath();
-  if (!bin) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const child = spawn(bin, ['--prepare-translation', from, to, title, message], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let out = '';
-    child.stdout.on('data', (d) => (out += d));
-    child.on('error', () => resolve(false));
-    child.on('exit', (code) => resolve(code === 0 && /"ok":true/.test(out)));
-  });
 }
 
 async function requestScreenAccess(client) {
@@ -301,10 +273,6 @@ module.exports = {
   prepareCapture,
   requestScreenAccess,
   detectLanguage,
-  translationLanguages,
-  translationStatus,
-  translate,
-  prepareTranslation,
   scroll,
   ocr,
   barcodes,
