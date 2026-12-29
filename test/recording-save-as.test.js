@@ -89,6 +89,16 @@ test('the full recording stays when the user keeps it or saves over it', async (
   assert.equal(replaced.read(replaced.file), 'edited');
 });
 
+test('another spelling of the same name replaces the recording and never trashes it', async (t) => {
+  const ed = await open(t, { fresh: true });
+  const other = ed.file.replace('Recording', 'recording');
+  if (!fs.existsSync(other)) return t.skip('the disk tells case apart');
+  const res = await ed.saveAs({ mute: true }, other);
+  assert(res.replaced);
+  await ed.close();
+  assert.equal(ed.read(ed.file), 'edited');
+});
+
 test('an existing video, a GIF and a sound file never remove their source', async (t) => {
   const existing = await open(t);
   await existing.saveAs();

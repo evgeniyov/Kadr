@@ -42,3 +42,17 @@ test('a moved recording keeps its entry and replaces the entry of an overwritten
   await app.lib.removeRecording(to);
   assert.deepEqual(app.ids(), []);
 });
+
+test('a recording moved before its poster is ready gets an entry for the new place', async (t) => {
+  const dir = makeDir(t);
+  const [from, to] = ['a.mp4', 'b.mp4'].map((f) => path.join(dir, f));
+  let drawn;
+  const app = start(dir, { ffmpeg: () => new Promise((resolve) => { drawn = resolve; }) });
+  const adding = app.lib.addRecording(from, {});
+  const moving = app.lib.moveRecording(from, to);
+  while (!drawn) await new Promise(setImmediate);
+  drawn();
+  await Promise.all([adding, moving]);
+  await app.lib.flush();
+  assert.deepEqual(app.index().map((it) => it.video), [to]);
+});

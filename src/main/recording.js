@@ -566,8 +566,13 @@ async function prepareIndicator(s) {
   await new Promise((resolve) => {
     win.once('show', resolve);
     win.once('closed', resolve);
+    setTimeout(resolve, 5000);
   });
-  if (!win.isDestroyed()) s.hiddenWindowIds = [Number(win.getMediaSourceId().split(':')[1])];
+  if (win.isDestroyed()) return;
+  if (!win.isVisible()) {
+    ui.closeWindow(win);
+    s.controls = null;
+  } else s.hiddenWindowIds = [Number(win.getMediaSourceId().split(':')[1])];
 }
 
 function showIndicator(s) {
@@ -1207,6 +1212,7 @@ module.exports = {
   events,
   // Video editor for any file (tray "Open video…", drag & drop).
   openVideoEditor: (file) => editor.openVideoEditor(file),
+  pendingDiscards: () => editor.pendingDiscards(),
   // Extras (not required by the contract) for the tray / hotkeys if wanted:
   pause,
   resume,

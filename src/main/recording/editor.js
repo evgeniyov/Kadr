@@ -91,10 +91,17 @@ async function openVideoEditor(filePath, { raw = false, fresh = false } = {}) {
 }
 
 // The full recording behind an edited "Save as". It can be restored from the Trash.
-async function discardOriginal(file) {
+const discards = new Set(); // quitting waits for these
+function discardOriginal(file) {
+  const job = moveToTrash(file).finally(() => discards.delete(job));
+  discards.add(job);
+}
+const pendingDiscards = () => (discards.size ? Promise.all(discards) : null);
+
+async function moveToTrash(file) {
   try {
     await shell.trashItem(file);
-    ctx.modules.library?.removeRecording(file);
+    await ctx.modules.library?.removeRecording(file);
   } catch (err) {
     console.warn('[recorder] the original recording stays', err.message);
   }
@@ -105,6 +112,12 @@ function editorOf(sender) {
 }
 
 // ---- export --------------------------------------------------------------------------
+
+// Also true for another spelling of the name on a disk that ignores case, and for links.
+async function isSameFile(a, b) {
+  const [x, y] = await Promise.all([a, b].map((f) => fs.promises.stat(f, { bigint: true }).catch(() => null)));
+  return path.resolve(a) === path.resolve(b) || (!!x && !!y && x.ino === y.ino && x.dev === y.dev);
+}
 
 async function chooseTarget(sender, ed, format, target, untouched) {
   const f = plan.FORMATS[format];
@@ -123,7 +136,7 @@ async function chooseTarget(sender, ed, format, target, untouched) {
   });
   if (res.canceled || !res.filePath) return { cancelled: true };
   const final = path.extname(res.filePath) ? res.filePath : `${res.filePath}.${f.ext}`;
-  return { final, replace: path.resolve(final) === path.resolve(ed.file) };
+  return { final, replace: await isSameFile(final, ed.file) };
 }
 
 async function publishCopy(tmp, { dir, base, ext }, signal) {
@@ -297,4 +310,4 @@ function register() {
   fs.promises.rm(videosDir(), { recursive: true, force: true }).catch(() => {});
 }
 
-module.exports = { register, openVideoEditor };
+module.exports = { register, openVideoEditor, pendingDiscards };

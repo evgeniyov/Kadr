@@ -106,9 +106,11 @@ async function readAll(res, onChunk) {
 }
 
 async function install(code, job, onProgress) {
-  const reg = await loadRegistry();
   const { signal } = job.abort;
-  const files = packModels(reg, code).flatMap(({ dir, files }) => Object.entries(files).map(([kind, file]) => ({ dir, name: FILES[kind], ...file })));
+  const cancelled = new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason), { once: true }); });
+  cancelled.catch(() => {});
+  const reg = await Promise.race([loadRegistry(), cancelled]);
+  const files = packModels(reg, code).flatMap(({ dir, files }) => Object.entries(files).filter(([kind]) => FILES[kind]).map(([kind, file]) => ({ dir, name: FILES[kind], ...file })));
   const responses = await Promise.all(files.map((file) => fetchOk(`${reg.baseUrl}/${file.path}`, signal)));
   const total = responses.reduce((sum, res) => sum + Number(res.headers.get('content-length')), 0);
   let done = 0;
@@ -122,7 +124,7 @@ async function install(code, job, onProgress) {
         onProgress(code, job.progress);
       });
       const data = await promisify(zlib.gunzip)(packed);
-      if (uncompressedHash && createHash('sha256').update(data).digest('hex') !== uncompressedHash) throw new Error(`damaged download: ${dir}/${name}`);
+      if ((name === 'model' || uncompressedHash) && createHash('sha256').update(data).digest('hex') !== uncompressedHash) throw new Error(`damaged download: ${dir}/${name}`);
       await fs.promises.mkdir(path.join(tmp, dir), { recursive: true });
       await fs.promises.writeFile(path.join(tmp, dir, name), data);
     };

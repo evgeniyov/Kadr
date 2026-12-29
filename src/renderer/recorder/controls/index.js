@@ -76,7 +76,8 @@ kadr.on('recorder:level', (level) => {
 
 // The window is click-through except while the pointer is over the pill; main watches it leave.
 document.addEventListener('mousemove', (e) => {
-  if (over || !e.target.closest?.('#pill')) return;
+  // During the countdown the window may already be there, transparent.
+  if (over || state.status === 'countdown' || !e.target.closest?.('#pill')) return;
   over = true;
   fold();
 });

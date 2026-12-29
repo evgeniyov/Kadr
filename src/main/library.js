@@ -355,10 +355,16 @@ async function makePoster(file, it) {
 const videoInfo = ({ width, height, durationMs } = {}) => ({ width: width || 0, height: height || 0, durationMs: durationMs || 0 });
 
 // Add an entry for a saved recording. The video itself is never copied, moved or deleted.
+const adding = new Map(); // video → its running addVideo()
 function addRecording(file, info) {
   if (!ctx.settings.get('library.enabled')) return Promise.resolve(null);
-  return trackOperation(addVideo(path.resolve(file), info));
+  const video = path.resolve(file);
+  const job = addVideo(video, info).finally(() => adding.delete(video));
+  adding.set(video, job);
+  return trackOperation(job);
 }
+// The entry of a new recording appears only after its poster is drawn.
+const added = (video) => adding.get(video)?.catch(() => {});
 async function addVideo(video, info) {
   const id = ctx.newId();
   const it = {
@@ -395,10 +401,11 @@ function refreshRecording(file, info) {
 }
 
 // "Save as" moved the video of a new recording.
-function moveRecording(from, to) {
+async function moveRecording(from, to) {
+  await added(path.resolve(from));
   const it = items.find((x) => x.video === path.resolve(from));
-  if (!it) return Promise.resolve();
-  return mutateItem(it.id, async () => {
+  if (!it) return;
+  await mutateItem(it.id, async () => {
     const video = path.resolve(to);
     await removeIds(items.filter((x) => x !== it && x.video === video).map((x) => x.id));
     it.video = video;
@@ -408,8 +415,10 @@ function moveRecording(from, to) {
   });
 }
 
-function removeRecording(file) {
-  return trackOperation(removeIds(items.filter((x) => x.video === path.resolve(file)).map((x) => x.id)));
+async function removeRecording(file) {
+  const video = path.resolve(file);
+  await added(video);
+  await trackOperation(removeIds(items.filter((x) => x.video === video).map((x) => x.id)));
 }
 
 const isFile = (file) => fs.promises.stat(file).then((st) => st.isFile(), () => false);
