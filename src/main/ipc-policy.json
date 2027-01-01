@@ -196,6 +196,9 @@
       "recorder:file-exists",
       "recorder:keep-original",
       "recorder:open-editor",
+      "recorder:subtitle-cancel",
+      "recorder:subtitle-generate",
+      "recorder:subtitle-locales",
       "recorder:video-url",
       "settings:get",
       "win:close",
@@ -206,6 +209,7 @@
     ],
     "on": [
       "recorder:export-progress",
+      "recorder:subtitle-progress",
       "settings:changed"
     ],
     "internal": [

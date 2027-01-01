@@ -33,7 +33,26 @@ async function getTesseract() {
   return tessWorker;
 }
 
-async function tesseractOcr(png) {
+function tessBox({ x0, y0, x1, y1 }) {
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+function wordBoxes(line, text) {
+  const words = [];
+  let end = 0;
+  for (const word of line.words || []) {
+    const value = word.text?.trim();
+    if (!value) continue;
+    const start = text.indexOf(value, end);
+    // Map only a sequential alignment; a later copy of a word is an unsafe substitute.
+    if (start < 0 || text.slice(end, start).trim() || !word.bbox) break;
+    end = start + value.length;
+    words.push({ start, end, box: tessBox(word.bbox) });
+  }
+  return words;
+}
+
+async function tesseractOcr(png, details) {
   const worker = await getTesseract();
   const { data } = await worker.recognize(png, {}, { blocks: true, text: true });
   const lines = [];
@@ -41,9 +60,11 @@ async function tesseractOcr(png) {
     for (const para of block.paragraphs || []) {
       for (const line of para.lines || []) {
         const text = (line.text || '').replace(/\s+$/, '');
-        if (!text.trim() || line.confidence < 30) continue;
-        const b = line.bbox;
-        lines.push({ text, confidence: line.confidence / 100, box: { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0 } });
+        // The search for personal data needs badly read lines too.
+        if (!text.trim() || (line.confidence < 30 && !details)) continue;
+        const result = { text, confidence: line.confidence / 100, box: tessBox(line.bbox) };
+        if (details) result.words = wordBoxes(line, text);
+        lines.push(result);
       }
     }
   }
@@ -87,7 +108,7 @@ function jsqrScan(png) {
 
 // Recognize text and QR codes in a PNG buffer.
 // → { text, lines: [{ text, box, confidence }], qr: [{ text, box }], engine }
-async function recognize(pngData) {
+async function recognize(pngData, { details = false } = {}) {
   const png = toBuffer(pngData);
   const native = ctx.modules.native;
   const caps = native?.capabilities?.() || {};
@@ -96,7 +117,7 @@ async function recognize(pngData) {
   let engine = 'tesseract';
   if (caps.ocr && Date.now() >= nativeOcrRetryAt) {
     try {
-      const res = await native.ocr(png);
+      const res = await native.ocr(png, { details });
       lines = res.lines || [];
       engine = 'vision';
     } catch (e) {
@@ -106,7 +127,7 @@ async function recognize(pngData) {
       if (/CRImageReaderError/.test(e.message)) nativeOcrRetryAt = Date.now() + 60000;
     }
   }
-  const qrPromise = (async () => {
+  const qrPromise = details ? [] : (async () => {
     if (caps.barcodes) {
       try {
         return await native.barcodes(png);
@@ -116,13 +137,13 @@ async function recognize(pngData) {
     }
     return jsqrScan(png);
   })();
-  if (!lines) lines = (await tesseractOcr(png)).lines;
+  if (!lines) lines = (await tesseractOcr(png, details)).lines;
   const qr = (await qrPromise) || [];
   return { text: lines.map((l) => l.text).join('\n'), lines, qr, engine };
 }
 
 function register() {
-  ctx.handle('native:ocr', (e, { data }) => recognize(data));
+  ctx.handle('native:ocr', (e, { data, details }) => recognize(data, { details: details === true }));
   ctx.handle('native:remove-bg', async (e, { data }) => {
     const native = ctx.modules.native;
     if (!native?.capabilities?.().removeBackground) throw new Error('unsupported');

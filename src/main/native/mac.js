@@ -217,10 +217,10 @@ async function scroll(client, { x, y, deltaY, deltaX }) {
   return true;
 }
 
-async function ocr(client, image, { languages, fast }) {
+async function ocr(client, image, { languages, fast, details }) {
   const { file, temp } = await u.materialize(image, 'ocr');
   try {
-    const args = { path: file, languages: u.normalizeLanguages(languages), autoDetect: true, fast: !!fast };
+    const args = { path: file, languages: u.normalizeLanguages(languages), autoDetect: true, fast: !!fast, details };
     const r = await client.call('ocr', args, { timeout: TIMEOUTS.ocr });
     return { lines: r.lines || [], width: r.width, height: r.height };
   } finally {

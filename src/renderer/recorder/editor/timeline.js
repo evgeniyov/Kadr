@@ -24,7 +24,8 @@ export class Timeline {
     this.range.append(this.hIn, this.hOut);
     this.playhead = div('playhead');
     this.marked = div('marked');
-    root.append(this.canvas, this.shadeL, this.shadeR, this.range, this.marked, this.playhead);
+    this.clickMarks = div('click-marks');
+    root.append(this.canvas, this.shadeL, this.shadeR, this.range, this.marked, this.playhead, this.clickMarks);
     root.addEventListener('pointerdown', (e) => this.pointerDown(e));
   }
 
@@ -75,7 +76,10 @@ export class Timeline {
   }
 
   set({ duration, trim, cuts, mark, time }) {
-    if (duration != null) this.duration = duration;
+    if (duration != null) {
+      this.duration = duration;
+      this.clickMarks.style.setProperty('--duration', String(duration || 1));
+    }
     if (trim) this.trim = { ...trim };
     if (cuts) this.setCuts(cuts);
     if (mark !== undefined) this.mark = mark;
@@ -105,6 +109,23 @@ export class Timeline {
       button.dataset.tipPos = 'top';
       button.setAttribute('aria-label', label);
     });
+  }
+
+  setClickMarks(clicks, removeLabel, onRemove) {
+    const focused = [...this.clickMarks.children].indexOf(document.activeElement);
+    const buttons = clicks.map(({ id, time }) => {
+      const button = Object.assign(document.createElement('button'), { type: 'button', className: 'click-mark' });
+      const label = removeLabel(time);
+      button.style.setProperty('--time', String(time));
+      button.dataset.tip = label;
+      button.dataset.tipPos = 'top';
+      button.setAttribute('aria-label', label);
+      button.append(icon('close'));
+      button.addEventListener('click', () => onRemove(id));
+      return button;
+    });
+    this.clickMarks.replaceChildren(...buttons);
+    if (focused >= 0) buttons[Math.min(focused, buttons.length - 1)]?.focus();
   }
 
   render() {

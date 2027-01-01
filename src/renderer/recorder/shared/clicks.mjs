@@ -174,3 +174,27 @@ export function clickRings({ fps, redraw, now = () => performance.now() }) {
     },
   };
 }
+
+// MediaRecorder removes paused time. Use its start, pause and resume commands on the
+// worker's monotonic clock so wall clock changes and pause lengths stay out of the video.
+export function clickClock(now = () => performance.now()) {
+  let since = null;
+  let previous = 0;
+  return {
+    resume() {
+      since ??= now();
+    },
+    pause() {
+      if (since != null) previous += now() - since;
+      since = null;
+    },
+    time() {
+      return (previous + (since == null ? 0 : now() - since)) / 1000;
+    },
+  };
+}
+
+export function recordedClick(time, { x, y }, { width, height }) {
+  // A rounding-sized strip can be lost when an odd capture is aligned to the encoder.
+  return { time, x: Math.max(0, Math.min(1, x / width)), y: Math.max(0, Math.min(1, y / height)) };
+}

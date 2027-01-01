@@ -126,6 +126,7 @@ function sessionHarness(stage, { isMac = true, screenOf = display(1), windows = 
         return () => { capture.stopped = true; };
       },
     },
+    './recording/replay': { createReplay: () => ({ register() {}, sync() {}, state: () => 'off', onWorkerEvent() {} }) },
     './recording/sink': { ChunkSink: Sink }, './recording/editor': { register() {} },
     './recording/windows': {
       cursorDisplay: () => screenOf,
@@ -357,11 +358,12 @@ test('a recording goes on without rings when the helper cannot listen', async ()
   assert.equal(h.api._dev.session(), null);
 });
 
-test('clicks are not listened to when the option is off or unsupported', async () => {
-  for (const [stage, highlightClicks] of [['clicks', false], ['clicks-unsupported', true]]) {
+test('clicks are saved independently of the ring option when the helper supports them', async () => {
+  for (const [stage, highlightClicks, available] of [['clicks', false, true], ['clicks-unsupported', true, false]]) {
     const h = await recordClicks(stage, undefined, { highlightClicks });
     assert.equal(h.workerParams[0].highlightClicks, false);
     await h.api.cancel();
-    assert.deepEqual([h.clicks.starts.length, h.clicks.stops], [0, 0]);
+    const calls = available ? 1 : 0;
+    assert.deepEqual([h.clicks.starts.length, h.clicks.stops], [calls, calls]);
   }
 });

@@ -19,6 +19,7 @@ import { BackdropPanel } from './ui/backdrop.js';
 import { closePopovers, isModalOpen, openMenu } from './ui/popover.js';
 import { showOcrResult, openResizeDialog } from './ui/dialogs.js';
 import { describePacks, downloadPacks, percent } from './language-packs.js';
+import { hidePersonalData } from './hide-personal-data.js';
 import { translateImage } from './translate-image.js';
 import { installTooltips } from './ui/tooltip.js';
 
@@ -180,6 +181,7 @@ function moreItems() {
     { label: t('editor.action.flipH'), icon: 'flipH', onClick: tr({ kind: 'flip', axis: 'h' }) },
     { label: t('editor.action.flipV'), icon: 'flipV', onClick: tr({ kind: 'flip', axis: 'v' }) },
     { label: t('editor.action.removeBg'), icon: 'removeBg', onClick: () => output.removeBackground() },
+    { label: t('editor.action.hidePersonalData'), icon: 'privacy', onClick: runHidePersonalData },
     { label: t('editor.action.translateImage'), icon: 'translate', onClick: runTranslateImage },
     { label: t('editor.sel.all'), icon: 'marqueeRect', shortcut: sc('A'), onClick: () => app.pixelSelection.selectAll() },
     'sep',
@@ -258,8 +260,20 @@ async function runTranslateImage() {
   }
 }
 
+let hidingPersonalData = false;
+async function runHidePersonalData() {
+  if (hidingPersonalData) return;
+  hidingPersonalData = true;
+  try {
+    await hidePersonalData(app, output);
+  } finally {
+    hidingPersonalData = false;
+  }
+}
+
 const actions = {
   copy,
+  hidePersonalData: runHidePersonalData,
   translateImage: runTranslateImage,
   save: () => output.save(),
   saveAs: () => output.save({ saveAs: true }),

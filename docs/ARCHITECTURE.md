@@ -112,10 +112,13 @@ The core module implements these calls for all modules.
   rect: {x,y,width,height} /* DIP, relative to the display */, global: {x,y,width,height} }`.
   In the main process, call `ctx.modules.capture.selectRegion({ purpose })`.
 - `pin:create({ data: pngBytes, scale, x?, y? })` pins an image above other windows.
-- `native:ocr({ data: pngBytes })` returns
+- `native:ocr({ data: pngBytes, details })` returns
   `{ text, lines: [{ text, box:{x,y,width,height} }], qr: [{ text, box }] }`.
   Each box uses image pixels and a top-left origin. Text recognition uses Vision on macOS, which
   detects every language it supports, and Tesseract.js with Russian and English elsewhere. QR detection uses Vision or jsQR.
+  With `details`, lines also have `words: [{ start, end, box }]` and QR codes are skipped.
+  Vision misses small text in an image of a whole display, so `native/mac/TextReader.swift` reads a
+  large image in overlapping parts and joins the lines.
 - `native:remove-bg({ data })` returns PNG bytes or throws `unsupported` if it is unavailable.
 - `native:capabilities` returns booleans in `{ ocr, removeBackground, systemAudio, scrollInject, windowList }`.
 - `library:update-image({ id, data, baseVersion, layers })` returns `{ id, version } | null`.
@@ -167,6 +170,11 @@ opens a new editor window.
 - Draw strokes with Freehand `D`. Highlighter `H` uses a multiply blend.
   Blur/Erase `B` can pixelate, blur, or fill with the surrounding color. Its `*-text` variants
   use `native:ocr` to conceal only recognized lines inside the area.
+- "Hide personal data" (`hide-personal-data.js`) reads the whole picture and covers emails, phones,
+  bank cards, IBANs, keys and passwords with opaque conceal objects. `personal-data.mjs` finds them in
+  the OCR lines and never returns the values. The covered picture is read again, up to four times,
+  until nothing new turns up. Check it with
+  `electron test/integration/editor-personal-data.cjs [--tesseract] [--kind=plain|everyday|holdout|display|scrolling]`.
 - Spotlight `S` darkens everything outside one or more selected areas. Magnifier `M` adds a
   circular view of a region that you can place anywhere. Ruler `1`/`2` measures distance
   between edges horizontally or vertically from the cursor and labels it in pixels.
@@ -237,7 +245,8 @@ The core tray and hotkey modules call these functions and listen to `events`.
   textures through `kadr.onVideoFrame`. If no frame arrives within 3 seconds, or the module is
   missing, the worker uses Chromium's capture. Check it with `npm run test:window-recording`.
 - `settings.recording.highlightClicks` (off by default) draws a short ring around each click.
-  The native helper reports mouse-downs through `native.mouseClicks` only while recording.
+  The native helper reports mouse-downs through `native.mouseClicks` only while recording,
+  with this option off as well, because the video editor can zoom to them.
   `recording.js` drops clicks while paused or on the control bar and sends the rest to the worker.
   If the helper crashes, the recording continues without rings.
   - `shared/clicks.mjs` holds the mapping from a global click to output pixels, the ring style and
@@ -249,6 +258,20 @@ The core tray and hotkey modules call these functions and listen to `events`.
     the worker already scales go through a canvas from start to end, so there the ring is drawn on it.
   - A static screen delivers no frames. With the option on, the worker keeps the newest source
     frame and shows it again at the recording frame rate until the ring has faded.
+- `settings.recording.replay` (macOS 14 and later, off by default) keeps the last 30 seconds of one
+  display in memory. `hotkeys.recordReplay` and the tray save them as an MP4 without sound, through
+  the same `announce()` as a recording. `src/main/recording/replay.js` owns the mode.
+  - `native/mac/window-capture` feeds a hidden worker with `replay: true`. `worker/replay.js` encodes
+    with a hardware `VideoEncoder`. There is no software fallback, because the mode runs for hours.
+    Encoded frames stay in `shared/replay-buffer.mjs` until the user saves; `shared/replay-mp4.mjs`
+    builds the file. A key frame every second makes a clip 30 to 31 seconds long. The buffer drops
+    whole groups of frames and holds at most 64 MB.
+  - It captures the display that had the pointer when the mode was turned on, and never another one.
+  - A recording, a lock, sleep and a sleeping display pause the mode and drop the buffer. A failed
+    capture or a missing display is retried every 2 seconds, five times in a row at most. Then the
+    mode turns itself off with a notice. The mode is always off after Kadr restarts.
+  - Sound is left out: on macOS it comes from the helper, which writes it to a file.
+  - Check it with `npm run test:replay` and `test/integration/replay-cost.cjs`.
 - After recording stops, use FFmpeg to make a seekable file with `+faststart` and mix in macOS system audio.
   Save to `settings.recording.saveFolder` using `settings.recording.fileNameTemplate`.
   Open the result in the video editor at `recorder/editor`. The editor previews, trims, crops,
@@ -258,6 +281,20 @@ The core tray and hotkey modules call these functions and listen to `events`.
   `-ss/-t`. Several are joined in a filter graph on a constant frame grid so sound and picture
   stay equally long. `exportMode` tells whether everything is copied, only the audio is encoded,
   or the video is encoded too.
+  "Zoom to clicks" (`clickZoom` in the export spec, off by default) moves the picture in on clicks.
+  - The worker reports every click as `{ time, x, y }`, also without the rings: seconds on the clock
+    of the video, which stops during a pause, and shares of the picture. `post.finalize` stores them
+    in the video as the container tag `kadr_clicks_v1`, so they survive renaming and moving. Exports
+    without zoom write the clicks again on their own clock and picture. Zoomed exports store none.
+  - `shared/click-zoom.mjs` turns clicks into a camera path on the clock of the exported video.
+    `clickCamera(src, spec)` in `export-plan.mjs` gives it to the preview, a CSS transform, and
+    to the export, FFmpeg's `perspective`. Unlike `zoompan` and `crop` it samples between pixels.
+  On macOS 26 and later it makes subtitles from speech. `native.subtitles` runs Apple's on-device
+  recognition in the helper (`SpeechTranscriber`, or `DictationTranscriber` for Russian). It needs
+  no permission. Never use `SFSpeechRecognizer` without its on-device mode, and never log the text.
+  `shared/subtitles.mjs` groups words into lines in source time, `subtitleTimeline` in
+  `export-plan.mjs` maps them through the trim, cuts and speed, and both the `.srt` and the burned
+  pictures use its result. The overlay comes after every other picture edit, on a constant frame rate.
   A new recording opens with `fresh`. "Save as" then moves an untouched one, and after an edited
   export the full recording goes to the Trash when the editor closes, unless the user keeps it.
   `openVideoEditor(file)` opens an existing video. Choose "Open video..." in the tray menu.

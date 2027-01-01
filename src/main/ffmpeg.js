@@ -16,12 +16,21 @@ function ffmpegPath() {
 }
 
 // run(['-i', in, out], { onStderr(line), signal }) → Promise<{ code, stderr }>
-function run(args, { onStderr, signal } = {}) {
+function run(args, { onStderr, signal, stdoutLimit = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const abortError = () => Object.assign(new Error('ffmpeg cancelled'), { name: 'AbortError' });
     if (signal?.aborted) return reject(abortError());
     const bin = ffmpegPath();
     const p = spawn(bin, ['-hide_banner', '-nostdin', '-y', ...args], { windowsHide: true });
+    const stdout = [];
+    let stdoutSize = 0;
+    if (stdoutLimit) p.stdout.on('data', (data) => {
+      const room = stdoutLimit - stdoutSize;
+      if (room <= 0) return;
+      const chunk = data.subarray(0, room);
+      stdout.push(chunk);
+      stdoutSize += chunk.length;
+    });
     let head = '';
     let tail = '';
     let lineBuf = '';
@@ -55,7 +64,7 @@ function run(args, { onStderr, signal } = {}) {
       if (onStderr && lineBuf) onStderr(lineBuf);
       const stderr = collectStderr();
       if (signal?.aborted) reject(abortError());
-      else if (code === 0) resolve({ code, stderr });
+      else if (code === 0) resolve({ code, stderr, ...(stdoutLimit ? { stdout: Buffer.concat(stdout).toString('utf8') } : {}) });
       else reject(Object.assign(new Error(`ffmpeg exited with ${code}: ${stderr.split(/\r\n|\r|\n/).slice(-4).join(' ')}`), { code, stderr }));
     });
     if (signal) {

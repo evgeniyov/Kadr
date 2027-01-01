@@ -383,6 +383,50 @@ async function libraryRecordings(clip) {
   console.log('PASS recording in the library: poster, filter, undo, open, missing file');
 }
 
+// The editor window with a fake recogniser: choose, cancel, correct a line, cut, burn, export.
+async function subtitleLines() {
+  if (process.platform !== 'darwin') return;
+  const { subtitles } = require('../../src/main/native');
+  const real = { ...subtitles };
+  const video = path.join(tmp, 'speech.mp4');
+  const made = spawnSync(ffmpegPath(), ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=640x360:r=5:d=4', '-f', 'lavfi', '-i', 'sine=d=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', video], { timeout: 20000 });
+  assert.equal(made.status, 0, made.stderr?.toString());
+  const modes = [];
+  subtitles.locales = async () => ({ ru: 'ready', en: 'ready' });
+  subtitles.transcribe = async ({ language }, { signal, onProgress }) => {
+    onProgress({ phase: 'recognize', fraction: 0.5 });
+    if (modes.push(language) === 1) await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    return [[0.4, 0.8, 'One.'], [2, 2.5, 'Two'], [2.5, 3, 'words']].map(([start, end, text]) => ({ start, end, text }));
+  };
+  const win = await ctx.modules.recording.openVideoEditor(video);
+  const js = (code) => win.webContents.executeJavaScript(`(() => { const $ = (s) => document.querySelector(s); ${code} })()`);
+  try {
+    await until(win, `!!document.querySelector('#subtitles:not([hidden]) button') && document.querySelector('#video').readyState >= 1`);
+    await js(`$('#subtitles button').click(); $('.subtitle-controls .btn').click();`);
+    await until(win, `document.querySelector('#subtitles progress')?.value === 0.5`);
+    assert.equal(await js(`return $('#export-new').disabled`), true);
+    await js(`$('.subtitle-controls .btn:last-child').click()`);
+    await until(win, `document.querySelector('#subtitles [role=status]').textContent === ${JSON.stringify(ctx.t('recorder.subtitles.cancelled'))}`);
+    await js(`$('.subtitle-controls .btn').click()`);
+    await until(win, `document.querySelectorAll('.subtitle-list li').length === 2`);
+    await js(`const text = $('.subtitle-list textarea'); text.value = 'Corrected'; text.dispatchEvent(new Event('input'));
+      const end = document.querySelectorAll('.subtitle-list input')[3]; end.value = '3.2'; end.dispatchEvent(new Event('change')); // the line keeps all its text
+      $('.subtitle-burn input').click();
+      for (const at of [1, 2.4]) { $('#video').currentTime = at; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX', key: 'x' })); }
+      $('#export-new').click();`);
+    await until(win, `!document.querySelector('#done').classList.contains('hidden')`);
+  } finally {
+    Object.assign(subtitles, real);
+    win.destroy();
+  }
+  const srt = fs.readdirSync(tmp).find((name) => name.startsWith('speech') && name.endsWith('.srt'));
+  assert.equal(fs.readFileSync(path.join(tmp, srt), 'utf8'), '1\n00:00:00,400 --> 00:00:01,000\nCorrected\n\n2\n00:00:01,000 --> 00:00:01,800\nTwo words\n\n');
+  const box = (at) => spawnSync(ffmpegPath(), ['-loglevel', 'error', '-ss', String(at), '-i', path.join(tmp, srt.replace('.srt', '.mp4')), '-frames:v', '1', '-vf', 'crop=60:40:290:295,scale=1:1:flags=area,format=rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 20000 }).stdout[2];
+  assert(box(0.1) > 200 && box(0.7) < 200, `burned line: blue ${box(0.1)} before it, ${box(0.7)} under it`);
+  assert(!fs.readdirSync(ctx.paths.tmp).some((name) => name.startsWith('subtitles-')));
+  console.log('PASS subtitles: progress, cancel, correction, cut, burned lines and SRT');
+}
+
 async function languagePacks() {
   // One small made-up pack instead of Mozilla's storage.
   const { createHash } = require('node:crypto');
@@ -525,7 +569,7 @@ async function clickRings() {
     ['still region', { mode: 'region', region, testStillAfterMs: 500 }, [600, 200], [800, 560], [520, 160]],
     ['still region, smaller', { mode: 'region', region, resolution: 480, testStillAfterMs: 500 }, [600, 200], [686, 480], [445.9, 137.1]],
     ['still window', { mode: 'window', testStillAfterMs: 500 }, [600, 300], [960, 640], [600, 200]],
-    ['option off', { mode: 'screen', highlightClicks: false }, null, [960, 640], null],
+    ['option off', { mode: 'screen', highlightClicks: false }, [600, 200], [960, 640], null],
   ]) {
     const recording = new Promise((resolve) => {
       const onState = ({ status }) => { if (status === 'recording') { recorder.events.off('state', onState); resolve(); } };
@@ -546,14 +590,15 @@ async function clickRings() {
       OffscreenCanvasRenderingContext2D.prototype.drawImage = function (...args) { copies++; return draw.apply(this, args); };
     } 0`);
     await wait(900);
-    if (click) fakeClicks.emit({ x: x + click[0], y: y + click[1], window });
+    fakeClicks.emit({ x: x + click[0], y: y + click[1], window });
     await wait(1000);
     // On a still picture only the ring sends frames. A slow machine sends the last one late.
     if (opts.testStillAfterMs) await until(worker, 'performance.now() - sentAt > 500');
     const copies = await worker.webContents.executeJavaScript('copies');
     const saved = await recorder.stop();
     assert.deepEqual([saved.width, saved.height], size, name);
-    if (!click) {
+    assert.equal(saved.clicks.length, 1, `${name}: the click is stored`);
+    if (!at) {
       assert.equal(copies, 0, 'without the option no frame is copied');
       continue;
     }
@@ -586,6 +631,97 @@ async function clickRings() {
     assert(rings.at(-1).red < rings[1].red - 40, `${name}: the ring fades`);
   }
   console.log('PASS click rings: position, growth and fade; no copied frames with the option off');
+}
+
+// A recording with a pause between two clicks: their stored times against the frames that show the
+// rings, then the zoom in a real editor window and in the file that Save As writes.
+async function recordingClickZoom() {
+  const recorder = ctx.modules.recording;
+  const { x, y } = screen.getPrimaryDisplay().bounds;
+  const [w, h] = [640, 360];
+  const recording = new Promise((resolve) => {
+    const onState = ({ status }) => { if (status === 'recording') { recorder.events.off('state', onState); resolve(); } };
+    recorder.events.on('state', onState);
+  });
+  assert.deepEqual(await recorder._dev.start({ mode: 'screen', format: 'mp4', highlightClicks: true, resolution: 'original', testDisplay: { width: w, height: h, scaleFactor: 1 } }), { ok: true });
+  await recording;
+  const { fakeClicks } = recorder._dev.session();
+  await wait(1000);
+  fakeClicks.emit({ x: x + 400, y: y + 90 });
+  await wait(700);
+  recorder.pause();
+  fakeClicks.emit({ x: x + 100, y: y + 100 });
+  await wait(1500);
+  recorder.resume();
+  await wait(700);
+  fakeClicks.emit({ x: x + 480, y: y + 135 });
+  await wait(2500);
+  const saved = await recorder.stop();
+  assert.deepEqual(saved.clicks.map((c) => [c.x, c.y]), [[0.625, 0.25], [0.75, 0.375]]);
+
+  const frames = (file) => {
+    const r = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-i', file, '-vf', 'fps=60', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { timeout: 20000, maxBuffer: 2 ** 30 });
+    assert.equal(r.status, 0, r.stderr?.toString());
+    return Array.from({ length: r.stdout.length / (w * h * 3) }, (_, i) => r.stdout.subarray(i * w * h * 3, (i + 1) * w * h * 3));
+  };
+  // The rings are yellow on the green quarter.
+  const shown = frames(saved.path);
+  const late = saved.clicks.map((c) => {
+    const [cx, cy] = [Math.round(c.x * w), Math.round(c.y * h)];
+    const first = shown.findIndex((f) => {
+      for (let py = cy - 24; py < cy + 24; py++) for (let px = cx - 24; px < cx + 24; px++) {
+        const o = (py * w + px) * 3;
+        if (f[o] > 130 && f[o + 1] > 130 && f[o + 2] < 110) return true;
+      }
+      return false;
+    });
+    assert(first > 0, 'a ring is visible');
+    return first / 60 - c.time;
+  });
+  console.log(`rings appear ${late.map((v) => Math.round(v * 1000)).join(' and ')} ms after the stored times`);
+  assert(late.every((v) => Math.abs(v) < 0.15), `click times: ${late}`);
+
+  const win = await recorder.openVideoEditor(saved.path);
+  const js = (source) => win.webContents.executeJavaScript(source);
+  await until(win, `document.querySelector('#video').readyState >= 2`);
+  const option = `document.querySelector('#options input[aria-label="${ctx.t('recorder.editor.clickZoom')}"]')`;
+  assert.deepEqual(await js(`[${option}.checked, document.querySelectorAll('.click-mark').length]`), [false, 0]);
+  await js(`${option}.click()`);
+  assert.equal(await js("document.querySelectorAll('.click-mark').length"), 2);
+  await js("document.querySelectorAll('.click-mark')[1].click()");
+  assert.equal(await js("document.querySelectorAll('.click-mark').length"), 1);
+
+  // Where the corner between the four quarters is in the preview, as a share of the picture.
+  const time = saved.clicks[0].time + 0.5;
+  await js(`document.querySelector('#video').currentTime = ${time}`);
+  await until(win, "!document.querySelector('#video').seeking && document.querySelector('#video').style.transform.includes('scale(1.5')");
+  const corner = await js(`(() => {
+    const box = document.querySelector('#video').getBoundingClientRect();
+    const stage = document.querySelector('#stage').getBoundingClientRect();
+    const k = Math.min(stage.width / ${w}, stage.height / ${h});
+    const at = (from, size, all, picture) => (from + size / 2 - (all - picture * k) / 2) / (picture * k);
+    return [at(box.left - stage.left, box.width, stage.width, ${w}), at(box.top - stage.top, box.height, stage.height, ${h})];
+  })()`);
+  if (process.env.KADR_SMOKE_SHOTS) fs.writeFileSync(path.join(process.env.KADR_SMOKE_SHOTS, 'zoom-editor.png'), (await win.webContents.capturePage()).toPNG());
+
+  const target = path.join(tmp, 'click-zoom.mp4');
+  const dialogBefore = dialog.showSaveDialog;
+  dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  try {
+    await js("document.querySelector('#export-as').click()");
+    await until(win, "!document.querySelector('#done').classList.contains('hidden')");
+  } finally {
+    dialog.showSaveDialog = dialogBefore;
+  }
+  const frame = frames(target)[Math.round(time * 60)];
+  const red = (px, py) => frame[(py * w + px) * 3] > 150 && frame[(py * w + px) * 3 + 1] < 130;
+  // The left upper quarter is red; the white box may cover a part of its edges.
+  let [right, bottom] = [0, 0];
+  for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) if (red(px, py)) [right, bottom] = [Math.max(right, px + 1), Math.max(bottom, py + 1)];
+  assert(Math.abs(right / w - corner[0]) < 0.01 && Math.abs(bottom / h - corner[1]) < 0.01, `export ${[right / w, bottom / h]}, preview ${corner}`);
+  assert.deepEqual((await require('../../src/main/recording/post').probe(target)).clicks, [], 'a zoomed video offers no second zoom');
+  win.destroy();
+  console.log('PASS click zoom: times without pauses, off at first, marks can go, the export shows what the preview does');
 }
 
 async function resetHotkeys() {
@@ -785,7 +921,7 @@ app.whenReady().then(async () => {
   console.log('PASS video editor playback and byte-range seek response');
   await removeParts(videoWin, clip);
   const probeErrors = [];
-  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), editorLayers, recordingResolution, recordingDot, clickRings, languagePacks, resetHotkeys, updateCheck, delayedCountdown]) {
+  for (const probe of [() => editorRegressions(png, prepared), () => libraryRecordings(clip), subtitleLines, editorLayers, recordingResolution, recordingDot, clickRings, recordingClickZoom, languagePacks, resetHotkeys, updateCheck, delayedCountdown]) {
     try { await probe(); } catch (e) { probeErrors.push(e); }
   }
   if (probeErrors.length) throw new AggregateError(probeErrors, 'Electron regression probes failed');

@@ -114,6 +114,8 @@ export class PropsBar {
           ),
         ),
       );
+    } else if (type === 'conceal' && app.selected?.opaque) {
+      styleOut.push(label(t('editor.action.hidePersonalData')));
     } else if (type === 'conceal') {
       const cur = app.propValue('concealType') || 'pixelate';
       const [mode, suffix] = cur.split('-');

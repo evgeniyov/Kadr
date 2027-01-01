@@ -25,8 +25,9 @@ function load() {
 }
 
 const available = () => !!load();
+const displayAsleep = (id) => load().displayAsleep(id);
 
-// target: { windowId } or { displayId, hiddenWindowIds }. Sends the frames to the page, which
+// target: { windowId } or { displayId, hiddenWindowIds, stopWhenAsleep }. Sends the frames to the page, which
 // reads them with kadr.onVideoFrame(). → stop(). onEnd(message) is called once when the
 // window, the display or the capture is gone.
 function start(webContents, { scale, fps, ...target }, onEnd) {
@@ -54,4 +55,4 @@ function start(webContents, { scale, fps, ...target }, onEnd) {
   return stop;
 }
 
-module.exports = { available, start };
+module.exports = { available, displayAsleep, start };

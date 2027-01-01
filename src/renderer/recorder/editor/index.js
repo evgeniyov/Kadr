@@ -6,6 +6,8 @@ import * as plan from '../shared/export-plan.mjs';
 import { Timeline } from './timeline.js';
 import { MIN_CLIP, MIN_CUT, addCut, cutAt, playbackJump, History } from './edits.mjs';
 import { CropTool } from './crop.js';
+import { CLICK_ZOOM_STRENGTHS, viewRect } from '../shared/click-zoom.mjs';
+import { SubtitlePanel } from './subtitles.js';
 
 const { params: P } = await initPage();
 const video = $('#video');
@@ -31,6 +33,7 @@ const S = {
   // Kadr recordings with separate tracks: which sources to keep.
   keepMic: true,
   keepSystem: true,
+  clickZoom: { enabled: false, strength: 1.5, ids: [], camera: null, cropEdit: false },
   precise: false,
   exporting: false,
   preciseShown: false,
@@ -52,6 +55,12 @@ const kept = () => keptOf(S.trim, S.cuts);
 const cropRect = () => (S.cropOn && kind() !== 'audio' ? S.crop : null);
 const baseSize = () => plan.baseSize(S.src, { crop: cropRect() });
 const outSize = () => plan.presetSize(baseSize(), S.sizePreset, S.custom);
+
+if (isMac) S.subtitles = new SubtitlePanel($('#subtitles'), {
+  onChange: renderExport,
+  audioTrack: () => audioChoice().audioTrack,
+  seek,
+});
 
 // Separate microphone / system tracks written by Kadr (see recording/post.js).
 function sourceTracks() {
@@ -99,6 +108,8 @@ function spec() {
     audioTrack: audio.audioTrack,
     speed: S.speed,
     precise: S.precise,
+    clickZoom: clickZoomSpec(),
+    ...S.subtitles?.exportSpec(audioOnly),
   };
 }
 
@@ -123,12 +134,19 @@ const timeline = new Timeline($('#timeline'), {
 // ---- trim and removed parts -----------------------------------------------------------------
 
 const history = new History();
-const commitEdits = () => history.commit({ trim: S.trim, cuts: S.cuts });
+const editSnapshot = () => ({ trim: S.trim, cuts: S.cuts, clickIds: S.clickZoom.ids });
+const commitEdits = () => history.commit(editSnapshot());
 
 // Applies a trim and/or removed parts unless (almost) nothing would be left of the video.
-function setEdits({ trim = S.trim, cuts = S.cuts }) {
+function setEdits({ trim = S.trim, cuts = S.cuts, clickIds = S.clickZoom.ids }) {
   const ok = plan.rangesDuration(keptOf(trim, cuts)) >= Math.min(MIN_CLIP, S.dur) - 0.001;
-  if (ok) Object.assign(S, { trim, cuts });
+  if (ok) {
+    Object.assign(S, { trim, cuts });
+    if (clickIds !== S.clickZoom.ids) {
+      S.clickZoom.ids = clickIds;
+      renderClickMarks();
+    }
+  }
   timeline.set({ trim: S.trim, cuts: S.cuts });
   renderTrim();
   renderExport();
@@ -137,7 +155,7 @@ function setEdits({ trim = S.trim, cuts = S.cuts }) {
 
 function resetEdits() {
   Object.assign(S, { trim: { start: 0, end: S.dur }, cuts: [], mark: null });
-  history.reset({ trim: S.trim, cuts: S.cuts });
+  history.reset(editSnapshot());
   timeline.set({ duration: S.dur, trim: S.trim, cuts: S.cuts, mark: null });
 }
 
@@ -189,6 +207,7 @@ function renderTime() {
   $('#time').textContent = `${fmtTime(video.currentTime)} / ${fmtTime(S.dur)}`;
   timeline.set({ time: video.currentTime });
   renderCutButton();
+  renderClickView();
 }
 
 function renderPlay() {
@@ -291,6 +310,7 @@ function layoutCrop() {
 
 function setCrop(on) {
   S.cropOn = on;
+  S.clickZoom.cropEdit = on;
   if (on) {
     cropTool.show({ width: S.src.width, height: S.src.height }, S.crop);
     cropTool.aspect = ASPECTS[S.cropAspect];
@@ -299,6 +319,98 @@ function setCrop(on) {
   } else cropTool.hide();
   renderOptions();
   renderExport();
+}
+
+// ---- click zoom ---------------------------------------------------------------------------
+
+function clickZoomSpec() {
+  const z = S.clickZoom;
+  return z.enabled && kind() !== 'audio' ? { strength: z.strength, clicks: z.ids } : null;
+}
+
+function renderClickMarks() {
+  const clicks = S.clickZoom.enabled && kind() !== 'audio' ? S.clickZoom.ids : [];
+  timeline.setClickMarks(
+    clicks.map((id) => ({ id, time: S.src.clicks[id].time })),
+    (time) => t('recorder.editor.removeClick', { time: fmtTime(time) }),
+    (id) => {
+      setEdits({ clickIds: S.clickZoom.ids.filter((i) => i !== id) });
+      commitEdits();
+    },
+  );
+}
+
+function resetClickZoom(info) {
+  Object.assign(S.clickZoom, { enabled: false, strength: 1.5, ids: (info.clicks || []).map((_, i) => i), camera: null, cropEdit: false });
+  renderClickMarks();
+}
+
+function showCropOverlay() {
+  return S.cropOn && kind() !== 'audio' && (!S.clickZoom.enabled || S.clickZoom.cropEdit);
+}
+
+function syncClickPreview(sp) {
+  S.clickZoom.camera = plan.clickCamera(S.src, sp);
+  $('#crop-layer').classList.toggle('hidden', !showCropOverlay());
+  renderClickView();
+}
+
+function renderClickView() {
+  const { camera } = S.clickZoom;
+  const apply = camera && !showCropOverlay() && video.videoWidth && video.videoHeight;
+  if (!apply) {
+    video.style.transform = '';
+    video.style.clipPath = '';
+    return;
+  }
+  const w = video.clientWidth;
+  const h = video.clientHeight;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const k = Math.min(w / vw, h / vh);
+  const sx = vw * k / S.src.width;
+  const sy = vh * k / S.src.height;
+  const crop = cropRect() || { x: 0, y: 0, width: S.src.width, height: S.src.height };
+  const rect = viewRect(camera.segments, camera.clock(video.currentTime));
+  const left = (w - vw * k) / 2 + (crop.x + rect.x * crop.width) * sx;
+  const top = (h - vh * k) / 2 + (crop.y + rect.y * crop.height) * sy;
+  const width = crop.width * sx * rect.span;
+  const height = crop.height * sy * rect.span;
+  const size = outSize();
+  const fit = Math.min(w / size.width, h / size.height);
+  const scaleX = size.width * fit / width;
+  const scaleY = size.height * fit / height;
+  const x = (w - size.width * fit) / 2 - left * scaleX;
+  const y = (h - size.height * fit) / 2 - top * scaleY;
+  video.style.clipPath = `inset(${top}px ${w - left - width}px ${h - top - height}px ${left}px)`;
+  video.style.transform = `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})`;
+}
+
+function clickZoomOption() {
+  const z = S.clickZoom;
+  const label = t('recorder.editor.clickZoom');
+  const control = toggle(z.enabled, (enabled) => {
+    Object.assign(z, { enabled, cropEdit: false });
+    renderClickMarks();
+    renderOptions();
+    renderExport();
+  });
+  control.firstChild.setAttribute('aria-label', label);
+  const strength = z.enabled ? seg(CLICK_ZOOM_STRENGTHS.map((v) => [v, `${v}×`]), z.strength, (v) => {
+    z.strength = v;
+    renderOptions();
+    renderExport();
+  }) : null;
+  return opt('click', label, control, strength);
+}
+
+function cropPreviewButton() {
+  if (!S.clickZoom.enabled) return null;
+  return el('button.btn.sm', { onclick: () => {
+    S.clickZoom.cropEdit = !S.clickZoom.cropEdit;
+    renderOptions();
+    renderExport();
+  } }, t(S.clickZoom.cropEdit ? 'recorder.editor.previewClickZoom' : 'recorder.editor.adjustCrop'));
 }
 
 // ---- export options ---------------------------------------------------------------------------
@@ -346,6 +458,7 @@ function setFormat(f) {
       S.custom = { width: 960, height: plan.even((960 * b.height) / b.width) };
     }
   }
+  renderClickMarks();
   renderOptions();
   renderExport();
 }
@@ -424,8 +537,9 @@ function renderOptions() {
         renderOptions();
       },
     );
-    const cropBody = S.cropOn ? el('div', aspects, el('div.hint', el('button.link-btn', { onclick: () => cropTool.reset() }, t('recorder.editor.cropReset')))) : null;
+    const cropBody = S.cropOn ? el('div', aspects, el('div.hint', el('button.link-btn', { onclick: () => cropTool.reset() }, t('recorder.editor.cropReset'))), cropPreviewButton()) : null;
     nodes.push(opt('region', t('recorder.editor.crop'), toggle(S.cropOn, setCrop), cropBody));
+    if (S.src.clicks?.length) nodes.push(clickZoomOption());
     const fpsOptions = plan.FPS_OPTIONS.map((f) => [f, f ? String(f) : t('recorder.editor.fpsKeep')]);
     nodes.push(opt('gauge', t('recorder.editor.fps'), null, seg(fpsOptions, S.fps, (v) => ((S.fps = v), renderOptions(), renderExport()))));
   }
@@ -453,6 +567,7 @@ function renderOptions() {
 function renderExport() {
   if (!S.src) return;
   const sp = spec();
+  syncClickPreview(sp);
   const f = plan.FORMATS[S.format];
   const dur = plan.outputDuration(S.src, sp);
   const size = sp.size ? `${sp.size.width}×${sp.size.height} · ` : '';
@@ -460,13 +575,13 @@ function renderExport() {
   const unavailable = audioExportUnavailable();
   if (unavailable) $('#summary').replaceChildren(t('recorder.editor.selectAudioSource'));
   else $('#summary').replaceChildren(el('b', f.label), ` · ${size}${fmtTime(dur)} · ${mode}`);
-  for (const id of ['#export-new', '#export-as']) $(id).disabled = S.exporting || unavailable;
+  for (const id of ['#export-new', '#export-as']) $(id).disabled = S.exporting || S.subtitles?.pending || unavailable;
   // The precise-cut option only exists while stream copy is possible: keep it in sync.
   if (S.preciseShown !== (trimmed() && plan.exportMode(S.src, sp, true) !== 'encode')) renderOptions();
   const srcExt = S.src.file.split('.').pop().toLowerCase();
   const replace = $('#export-replace');
   const sameFormat = f.ext === srcExt;
-  replace.disabled = !sameFormat || S.exporting || unavailable;
+  replace.disabled = !sameFormat || S.exporting || S.subtitles?.pending || unavailable;
   replace.dataset.tip = sameFormat ? '' : t('recorder.editor.replaceUnavailable', { ext: srcExt.toUpperCase() });
   if (sameFormat) delete replace.dataset.tip;
 }
@@ -475,6 +590,7 @@ function renderExport() {
 
 function setExporting(on) {
   S.exporting = on;
+  S.subtitles?.setExporting(on);
   document.body.classList.toggle('exporting', on);
   $('#progress').classList.toggle('hidden', !on);
   if (on) {
@@ -516,12 +632,16 @@ function showDone(res) {
         el('button.btn.sm', { onclick: () => kadr.invoke('app:open-path', res.path) }, t('recorder.editor.open')),
         plan.FORMATS[S.format].kind === 'video' ? el('button.btn.sm', { onclick: () => kadr.invoke('recorder:open-editor', res.path) }, t('recorder.editor.openInEditor')) : null,
       ];
+  if (res.subtitlePath) actions.push(el('button.btn.sm', {
+    onclick: () => kadr.invoke('app:reveal', res.subtitlePath),
+  }, t('recorder.subtitles.showSrt')));
+  if (res.subtitleError) toast(t('recorder.subtitles.sidecarFailed'), 4000);
   box.replaceChildren(el('div.done-title', { title: res.path }, `${title} · ${formatBytes(res.size, t)}`), el('div.done-actions', actions), ...(note ? [note] : []));
   box.classList.remove('hidden');
 }
 
 async function doExport(target) {
-  if (S.exporting || !S.src) return;
+  if (S.exporting || S.subtitles?.pending || !S.src) return;
   if (audioExportUnavailable()) return toast(t('recorder.editor.selectAudioSource'), 4000);
   let released = false;
   if (target === 'replace') {
@@ -555,6 +675,7 @@ async function doExport(target) {
   if (released) attachVideo();
   if (!res || res.cancelled) return;
   if (res.error) {
+    if (res.error === 'subtitle-overlay') return toast(t('recorder.subtitles.overlayFailed'), 4000);
     const msg = res.error === 'no-audio' ? t('recorder.editor.noAudio') : t('recorder.editor.failed', { msg: res.message || res.error });
     return toast(msg, 4000);
   }
@@ -565,7 +686,9 @@ async function doExport(target) {
 
 async function loadSource(info) {
   S.src = info;
+  S.subtitles?.reset(info);
   S.dur = (info.durationMs || 0) / 1000;
+  resetClickZoom(info);
   resetEdits();
   S.crop = null;
   S.cropAspect = 'free';
@@ -677,7 +800,7 @@ window.addEventListener('drop', async (e) => {
   $('#drop-hint').classList.add('hidden');
   const file = e.dataTransfer?.files?.[0];
   const p = file && kadr.pathForFile(file);
-  if (!p || S.exporting) return;
+  if (!p || S.exporting || S.subtitles?.pending) return;
   const info = await kadr.invoke('recorder:editor-open', p);
   if (!info || info.error) return toast(t('recorder.editor.notVideo'), 3000);
   releaseVideo();
@@ -687,11 +810,11 @@ window.addEventListener('drop', async (e) => {
 window.addEventListener('keydown', (e) => {
   const mod = isMac ? e.metaKey : e.ctrlKey;
   // Undo also works while a switch or a list has the focus; number fields keep their own.
-  if (mod && (e.code === 'KeyZ' || e.key?.toLowerCase() === 'z') && !e.target.matches?.('input[type=number]')) {
+  if (mod && (e.code === 'KeyZ' || e.key?.toLowerCase() === 'z') && !e.target.matches?.('input[type=number], textarea')) {
     e.preventDefault();
     return stepHistory(e.shiftKey);
   }
-  if (e.target.matches?.('input, select, textarea')) return;
+  if (e.target.matches?.('input, select, textarea, .click-mark')) return;
   const frame = 1 / (S.src?.fps || 30);
   if (e.key === ' ') {
     e.preventDefault();
@@ -713,6 +836,7 @@ window.addEventListener('keydown', (e) => {
 let resizeTimer;
 new ResizeObserver(() => {
   layoutCrop();
+  renderClickView();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => S.url && S.src?.width && S.src?.height && timeline.buildThumbs(S.url, S.src.width / S.src.height), 350);
 }).observe($('#stage'));

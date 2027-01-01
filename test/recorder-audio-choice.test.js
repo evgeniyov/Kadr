@@ -30,7 +30,7 @@ function editor(format = 'm4a', language = 'ru') {
     trimmed: () => false, cropRect: () => null, outSize: () => ({ width: 160, height: 90 }),
     fmtTime: String, el: (...args) => args,
     t: (key) => messages[language][key] || key,
-    toast: (text) => notices.push(text), renderOptions() {}, progress() {}, showDone() {},
+    toast: (text) => notices.push(text), renderOptions() {}, clickZoomSpec: () => null, syncClickPreview() {}, progress() {}, showDone() {},
     releaseVideo() {}, attachVideo() {}, isMac: true, setIn() {}, setOut() {},
     document: { body: { classList: { toggle() {} } } },
     window: { addEventListener: (event, callback) => { listeners[event] = callback; } },

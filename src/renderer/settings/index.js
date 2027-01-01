@@ -29,7 +29,7 @@ const COLOR_FORMATS = [
 
 const HOTKEYS = [
   ['settings.group.hotCapture', ['area', 'fullscreen', 'window', 'activeWindow', 'repeatArea', 'scrolling', 'ocr', 'translate', 'colorPicker', 'delayed']],
-  ['settings.group.hotRecord', ['record', 'recordStop', 'recordPauseResume', 'recordMuteUnmute']],
+  ['settings.group.hotRecord', ['record', 'recordStop', 'recordPauseResume', 'recordMuteUnmute', ...(kadr.platform === 'darwin' ? ['recordReplay'] : [])]],
   ['settings.group.hotOther', ['openClipboard', 'pinClipboard', 'library', 'settings']],
 ];
 
@@ -457,6 +457,12 @@ const TABS = {
         ),
         row('settings.rec.countdown', number('recording.countdown', { min: 0, max: 10 })),
       ]),
+      kadr.platform === 'darwin' && group(null, [
+        row('recorder.replay.mode', el('label.switch', el('input', {
+          id: 'recording-replay', type: 'checkbox', checked: !!get('recording.replay'),
+          onchange: (e) => set('recording.replay', e.target.checked),
+        }), el('span')), 'recorder.replay.hint'),
+      ]),
       group('settings.group.indicator', [
         row('settings.rec.indicator', segmented('recording.indicator', ['bar', 'dot', 'none'].map((v) => [v, t(`settings.rec.indicator.${v}`)])), 'settings.rec.indicatorHint'),
         row('settings.rec.indicatorPosition', select('recording.indicatorPosition', ['bottom', 'bottom-left', 'bottom-right', 'top', 'top-left', 'top-right'].map((v) => [v, t(`settings.rec.indicatorPosition.${v}`)]))),
@@ -619,9 +625,15 @@ async function renderTab(id) {
 const { params } = await initPage({
   onSettings: (s, patch, { langChanged }) => {
     if (langChanged) renderTab(currentTab);
-    else if (patch?.recording?.resolution !== undefined) {
-      const field = $('#recording-resolution');
-      if (field) field.value = String(s.recording.resolution);
+    else {
+      if (patch?.recording?.resolution !== undefined) {
+        const field = $('#recording-resolution');
+        if (field) field.value = String(s.recording.resolution);
+      }
+      if (patch?.recording?.replay !== undefined) {
+        const field = $('#recording-replay');
+        if (field) field.checked = s.recording.replay === true;
+      }
     }
   },
 });

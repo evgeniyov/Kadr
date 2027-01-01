@@ -16,6 +16,8 @@ const windowCapture = require('./recording/window-capture');
 const ui = require('./recording/windows');
 const post = require('./recording/post');
 const { ChunkSink } = require('./recording/sink');
+const { createReplay } = require('./recording/replay');
+const { writeFileAtomic } = require('./atomic-file');
 const fakes = require('./recording/dev-fakes');
 const editor = require('./recording/editor');
 const enc = require('../renderer/recorder/shared/encoding.mjs');
@@ -31,6 +33,16 @@ let rec = null; // active session
 let pendingStart = null; // source/permission lookup before a session owns resources
 let status = 'idle';
 let stub = null; // built-in region selector session (fallback)
+
+const replay = createReplay({
+  busy: () => status !== 'idle',
+  changed: emitState,
+  async saveVideo(data) {
+    const file = saveTarget('mp4', ctx.t('recorder.replay.suffix'));
+    await writeFileAtomic(file, data);
+    return announce(file);
+  },
+});
 
 const t = (k, v) => ctx.t(k, v);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -53,6 +65,7 @@ function snapshot() {
     micMuted: !!rec?.micMuted,
     hasMic: !!rec?.hasMic,
     mode: rec?.target?.mode || null,
+    replay: replay.state(),
   };
 }
 
@@ -66,6 +79,7 @@ function emitState() {
 
 function setStatus(next) {
   status = next;
+  replay.sync();
   emitState();
 }
 
@@ -378,13 +392,14 @@ async function startSession(input = {}) {
     startedAt: 0,
     activeSince: 0,
     activeMs: 0,
+    points: [],
     micMuted: false,
     hasMic: false,
     waiters: new Map(),
   };
   // The synthetic test source never touches the real ScreenCaptureKit helper.
   if (opts.test && s.audioVia === 'native') s.fakeAudio = fakes.fakeSystemAudio();
-  if (opts.test && opts.highlightClicks) s.fakeClicks = fakes.fakeMouseClicks();
+  if (opts.test) s.fakeClicks = fakes.fakeMouseClicks();
   rec = s;
   setStatus('countdown');
   try {
@@ -533,7 +548,7 @@ async function beginRecording(s) {
     s.powerId = null;
   }
   showRecordingUi(s);
-  if (s.opts.highlightClicks) startClicks(s);
+  if (s.fakeClicks || clicksSupported()) startClicks(s);
   s.tick = setInterval(emitState, 1000);
   setStatus('recording');
 }
@@ -616,20 +631,20 @@ function hideRecordingUi(s, { keepControls = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Mouse click rings
+// Mouse clicks
 // ---------------------------------------------------------------------------
 
 const windowIdOf = (target) => (target.mode === 'window' && Number(/^window:(\d+):/.exec(target.sourceId)?.[1])) || null;
 
-// Clicks come from the native helper (or a dev fake for tests); the worker draws them.
+// The worker maps each click to the captured picture and optionally draws a ring.
 const clicksApi = (s) => s.fakeClicks || ctx.modules.native.mouseClicks;
 
 function startClicks(s) {
   const windowId = windowIdOf(s.target);
-  // Rings are an extra: the recording neither waits for the listener nor ends with it.
+  // The recording neither waits for the listener nor ends with it.
   s.clicks = clicksApi(s)
     .start({ windowId }, (click) => onClick(s, click))
-    .catch((err) => console.warn('[recorder] mouse clicks are not highlighted', err));
+    .catch((err) => console.warn('[recorder] mouse clicks are unavailable', err));
 }
 
 function stopClicks(s) {
@@ -710,6 +725,9 @@ function closeWorker(s) {
 
 function onWorkerEvent(s, evt) {
   switch (evt.type) {
+    case 'click':
+      s.points.push(evt.click);
+      return;
     case 'level':
       if (s.controls && !s.controls.isDestroyed()) s.controls.webContents.send('recorder:level', evt.level);
       return;
@@ -975,13 +993,13 @@ async function deliver(s, sys) {
   let raw = false;
   try {
     try {
-      await post.finalize({ input: s.rawPath, output: s.finalTmp, system, stems, durationMs: s.activeMs });
+      await post.finalize({ input: s.rawPath, output: s.finalTmp, system, stems, durationMs: s.activeMs, clicks: s.points });
     } catch (err) {
       if ((!system && !stems) || err.code === 'EMPTY') throw err;
       s.keepRecoveryFiles = true;
       console.warn('[recorder] system audio mix failed, saving without it', err);
       ctx.notify(t('recorder.notify.systemAudioLost'));
-      await post.finalize({ input: s.rawPath, output: s.finalTmp });
+      await post.finalize({ input: s.rawPath, output: s.finalTmp, clicks: s.points });
     }
     file = await post.moveFile(s.finalTmp, saveTarget(ext));
   } catch (err) {
@@ -1065,6 +1083,7 @@ async function recoverLeftovers() {
 
 function register() {
   const { handle } = ctx;
+  replay.register();
 
   // Panel
   handle('recorder:panel-init', () => {
@@ -1131,6 +1150,7 @@ function register() {
 
   // Worker
   handle('recorder:worker-event', (e, evt) => {
+    replay.onWorkerEvent(e.sender, evt);
     const s = rec;
     if (!s || e.sender.id !== s.workerId || evt?.sessionId !== s.id) return;
     onWorkerEvent(s, evt);
@@ -1210,6 +1230,9 @@ module.exports = {
   cancel,
   isRecording,
   events,
+  replayAvailable: replay.available,
+  toggleReplay: replay.toggle,
+  saveReplay: replay.save,
   // Video editor for any file (tray "Open video…", drag & drop).
   openVideoEditor: (file) => editor.openVideoEditor(file),
   pendingDiscards: () => editor.pendingDiscards(),
@@ -1224,6 +1247,8 @@ module.exports = {
     options: devOptions,
     panel: () => panel,
     session: () => rec,
+    replayTest: (opts) => { if (isDev) replay.setTest(opts); },
+    replayWorker: () => isDev && replay.testWorker(),
     start: (opts) => startSession({ testSource: true, ...opts }),
     finalize: post.finalize,
     probe: post.probe,

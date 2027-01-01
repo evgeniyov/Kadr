@@ -56,6 +56,7 @@ const PATHS = {
   radius2: '<path d="M6 19v-4a9 9 0 019-9h4"/>',
   rulerH: '<path d="M3.5 12h17M3.5 8v8M20.5 8v8"/>',
   rulerV: '<path d="M12 3.5v17M8 3.5h8M8 20.5h8"/>',
+  privacy: '<path d="M12 3 4 6v5c0 5 3.2 8.5 8 10 4.8-1.5 8-5 8-10V6zM9 10h6v5H9z"/>',
   eraser: '<path d="M15.5 4.5l4.5 4.5-9 9H6.5l-3-3z"/><path d="M9 20.5h11M8.5 9.5l6 6"/>',
   blurMode: '<circle cx="12" cy="12" r="7.5" stroke-dasharray="1.6 2.4"/><circle cx="12" cy="12" r="3.8" fill="currentColor" fill-opacity=".35"/>',
   pixelMode: '<path d="M4 4h5.3v5.3H4zM14.7 4H20v5.3h-5.3zM9.3 9.3h5.4v5.4H9.3zM4 14.7h5.3V20H4zM14.7 14.7H20V20h-5.3z" fill="currentColor" fill-opacity=".45"/>',

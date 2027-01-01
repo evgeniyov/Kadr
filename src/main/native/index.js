@@ -93,6 +93,7 @@ function getClient() {
       },
       onEvent: (m) => {
         if (m.event === 'click') onClick?.(backend.toClick(m));
+        else if (m.event === 'subtitleProgress') events.emit('subtitle-progress', m);
       },
       // Never recycle a slow helper while it is recording system audio or watching the mouse.
       canRecycle: () => !audioActive && !onClick,
@@ -255,8 +256,8 @@ async function scroll({ x, y, deltaY = 0, deltaX = 0 } = {}) {
 const OCR_LANGUAGES = ['ru-RU', 'en-US'];
 
 /** → { lines: [{ text, box:{x,y,width,height}, confidence }], width, height } (image px, top-left origin) */
-async function ocr(png, { languages = OCR_LANGUAGES, fast = false } = {}) {
-  return backend.ocr(requireFeature('ocr'), png, { languages, fast });
+async function ocr(png, { languages = OCR_LANGUAGES, fast = false, details = false } = {}) {
+  return backend.ocr(requireFeature('ocr'), png, { languages, fast, details });
 }
 
 /** → [{ text, symbology, box }] */
@@ -368,6 +369,38 @@ function shutdown() {
   initPromise = null;
 }
 
+const subtitles = {
+  async locales() {
+    if (process.platform !== 'darwin' || u.macosMajor() < 26) return {};
+    return await getClient()?.call('subtitleLocales', {}, { timeout: 5000 }) || {};
+  },
+  async transcribe(args, { signal, onProgress }) {
+    signal.throwIfAborted();
+    const client = getClient();
+    await client.ensure();
+    signal.throwIfAborted();
+    const progress = (message) => {
+      if (message.job === args.job && !signal.aborted) onProgress(message);
+    };
+    const cancel = () => client.call('subtitleCancel', { job: args.job }, { timeout: 5000 }).catch(() => {});
+    signal.addEventListener('abort', cancel, { once: true });
+    events.on('subtitle-progress', progress);
+    try {
+      return await client.call('subtitleTranscribe', args, { timeout: 60 * 60 * 1000 });
+    } catch (error) {
+      if (error.code === 'TIMEOUT') cancel();
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      events.off('subtitle-progress', progress);
+    }
+  },
+  renderImage(args) {
+    if (process.platform !== 'darwin') throw u.nativeError('UNSUPPORTED', 'subtitle rendering requires macOS');
+    return getClient().call('subtitleImage', args, { timeout: 15000 });
+  },
+};
+
 module.exports = {
   init,
   capabilities,
@@ -385,6 +418,7 @@ module.exports = {
   detectLanguage,
   systemAudio,
   mouseClicks,
+  subtitles,
   shutdown,
   events,
 };

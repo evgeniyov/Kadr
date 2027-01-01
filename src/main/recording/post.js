@@ -5,16 +5,29 @@
 const fs = require('fs');
 const path = require('path');
 const ffmpeg = require('../ffmpeg');
+const { CLICK_TAG, encodeClicks, decodeClicks } = require('../../renderer/recorder/shared/click-zoom.mjs');
+const clickTagLine = new RegExp(`^\\s+${CLICK_TAG}\\s*:\\s*(\\[.*)$`, 'i');
+const clickTagEntry = new RegExp(`^${CLICK_TAG}=(.*)$`, 'im');
 
 // Parse `ffmpeg -i file` (which "fails" because there is no output) into basic info.
 async function probe(file) {
   let stderr = '';
+  let clickValue;
+  const lines = [];
+  let header = true;
+  const onStderr = (line) => {
+    const tag = header && clickTagLine.exec(line);
+    if (tag) clickValue = tag[1];
+    else lines.push(line);
+    if (/^\s*(Duration:|Stream #)/.test(line)) header = false;
+  };
   try {
-    stderr = (await ffmpeg.run(['-i', file])).stderr;
+    stderr = (await ffmpeg.run(['-i', file], { onStderr })).stderr;
   } catch (e) {
     stderr = e.stderr || '';
     if (!/Input #0/.test(stderr)) throw e;
   }
+  if (lines.length) stderr = lines.join('\n');
   const info = { durationMs: null, width: null, height: null, fps: null, video: null, audio: null };
   const d = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
   if (d) info.durationMs = Math.round((+d[1] * 3600 + +d[2] * 60 + +d[3]) * 1000);
@@ -39,7 +52,30 @@ async function probe(file) {
   const a = /Stream #\d+:\d+[^\n]*?: Audio: (\w+)/.exec(stderr);
   if (a) info.audio = a[1];
   info.audioTracks = audioTracks(stderr);
+  info.clicks = await probeClicks(file, clickValue, info.durationMs / 1000);
   return info;
+}
+
+async function probeClicks(file, tag, duration) {
+  const clicks = decodeClicks(tag, duration);
+  if (!tag || tag.length < 255 || clicks.length) return clicks;
+  // The human-readable input summary clips each metadata value to 255 bytes.
+  // Read the complete tag from the ffmetadata muxer only when needed.
+  try {
+    const { stdout } = await ffmpeg.run(['-i', file, '-map_chapters', '-1', '-f', 'ffmetadata', 'pipe:1'], { stdoutLimit: 16 * 1024 * 1024 });
+    return decodeClicks(clickTagEntry.exec(stdout)?.[1], duration);
+  } catch {
+    return [];
+  }
+}
+
+// Time of the keyframe a stream copy from `start` begins with.
+async function keyframeBefore(file, start) {
+  const { stdout } = await ffmpeg.run(['-ss', start.toFixed(3), '-i', file, '-map', '0:v:0', '-c', 'copy', '-frames:v', '1', '-copyts', '-f', 'framecrc', 'pipe:1'], { stdoutLimit: 64 * 1024 });
+  const [, num, den] = /^#tb 0: (\d+)\/(\d+)/m.exec(stdout) || [];
+  const pts = /^0,\s*-?\d+,\s*(-?\d+)/m.exec(stdout)?.[1];
+  const time = (pts * num) / den;
+  return Number.isFinite(time) ? Math.max(0, Math.min(start, time)) : start;
 }
 
 // Audio streams in order (a:0, a:1, …) with the role Kadr stored in their title.
@@ -103,7 +139,19 @@ function systemAudioChain(system) {
   return chain.join(',');
 }
 
-async function finalize({ input, output, system = null, stems = null, durationMs = null, onProgress, signal }) {
+// FFmpeg reads the tag from a file, keeping long recordings below Windows' argument
+// limit. MOV/MP4 need mdta tags to store a custom key. Matroska/WebM accept it directly.
+async function withClickMetadata(args, file, clicks) {
+  const hasClicks = clicks.length > 0;
+  if (hasClicks) await fs.promises.writeFile(file, `${CLICK_TAG}=${encodeClicks(clicks)}`, { mode: 0o600 });
+  const result = args.slice(0, -1);
+  const flags = result.indexOf('-movflags');
+  if (hasClicks && flags >= 0) result[flags + 1] += '+use_metadata_tags';
+  result.push(...(hasClicks ? ['-/metadata', file] : ['-metadata', `${CLICK_TAG}=`]), args.at(-1));
+  return result;
+}
+
+async function finalize({ input, output, system = null, stems = null, durationMs = null, clicks = [], onProgress, signal }) {
   const isMp4 = path.extname(output).toLowerCase() === '.mp4';
   const info = await probe(input).catch(() => ({}));
   const videoFits = isMp4 ? info.video === 'h264' : ['vp8', 'vp9', 'av1'].includes(info.video);
@@ -154,7 +202,14 @@ async function finalize({ input, output, system = null, stems = null, durationMs
   }
   if (isMp4) args.push('-movflags', '+faststart');
   args.push(output);
-  await ffmpeg.run(args, { onStderr: progressReporter(info.durationMs, onProgress), signal });
+  const metadata = `${output}.clicks`;
+  try {
+    await ffmpeg.run(clicks.length ? await withClickMetadata(args, metadata, clicks) : args, {
+      onStderr: progressReporter(info.durationMs, onProgress), signal,
+    });
+  } finally {
+    if (clicks.length) await fs.promises.unlink(metadata).catch(() => {});
+  }
   // A recording that died before its first fragment remuxes into a file without frames.
   // An unavailable/failed probe must not be reported as EMPTY: callers may
   // preserve or recover a complete file once inspection becomes available.
@@ -176,4 +231,4 @@ async function moveFile(src, dst) {
   return dst;
 }
 
-module.exports = { probe, finalize, moveFile };
+module.exports = { probe, keyframeBefore, finalize, moveFile, withClickMetadata };

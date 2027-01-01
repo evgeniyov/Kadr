@@ -96,6 +96,7 @@ export function buildToolbar(app, actions, output) {
   redo.dataset.tipAlign = 'right';
   pr.append(
     ibtn('ocr', t('editor.action.ocr'), () => actions.ocr()),
+    ibtn('privacy', t('editor.action.hidePersonalData'), () => actions.hidePersonalData()),
     ibtn('translate', t('editor.action.translateImage'), () => actions.translateImage()),
     ibtn('addCapture', t('editor.action.addCapture'), () => actions.addCapture()),
     backdropBtn,

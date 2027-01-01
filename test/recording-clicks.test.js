@@ -197,3 +197,19 @@ test('a helper crash ends the clicks and nothing else', async () => {
   assert.equal(h.sent.length, sent, 'a restarted helper is not asked to stop');
   h.native.shutdown();
 });
+
+test('stored click positions use the final picture and exclude time spent paused', () => {
+  const { clickClock, recordedClick } = require('../src/renderer/recorder/shared/clicks.mjs');
+  let ms = 100;
+  const clock = clickClock(() => ms);
+  clock.resume();
+  ms = 600;
+  assert.equal(clock.time(), 0.5);
+  clock.pause();
+  ms = 5600;
+  assert.equal(clock.time(), 0.5);
+  clock.resume();
+  ms = 5900;
+  const output = { width: 800, height: 600 };
+  assert.deepEqual(recordedClick(clock.time(), { x: 400, y: 300 }, output), { time: 0.8, x: 0.5, y: 0.5 });
+});

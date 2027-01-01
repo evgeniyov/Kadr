@@ -11,9 +11,10 @@
 // frame in its own process to hand it to a renderer without copying pixels.
 //
 //   start({ windowId, scale, fps }, onFrame, onEnd) -> stop()
-//   start({ displayId, hiddenWindowIds, scale, fps }, onFrame, onEnd) -> stop()
+//   start({ displayId, hiddenWindowIds, scale, fps, stopWhenAsleep }, onFrame, onEnd) -> stop()
 //     onFrame({ surface: Buffer(IOSurfaceRef), width, height, timestamp, release })
 //     onEnd(message)   once, when the window, the display or the stream is gone
+//   displayAsleep(displayId) -> boolean
 
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -28,6 +29,7 @@ static const int kListingAttempts = 5;
 static const int kDisplayAttempts = 20;
 
 @interface WindowCapture : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(nonatomic) BOOL stopWhenAsleep;
 @property(nonatomic) napi_threadsafe_function frames;
 @property(nonatomic) napi_threadsafe_function ends;
 @end
@@ -157,13 +159,18 @@ static CGDirectDisplayID displayOf(CGRect bounds) {
 
 // ---- Stream --------------------------------------------------------------------
 
+/// Chromium rejects a 4:2:0 surface with an odd side.
+static size_t evenSize(double size) {
+  return MAX(2, ((size_t)ceil(size - 0.01) + 1) / 2 * 2);
+}
+
 - (SCStreamConfiguration *)configurationFor:(CGRect)bounds {
   CGRect screen = CGDisplayBounds(_display);
   CGRect visible = CGRectIntersection(bounds, screen);
   SCStreamConfiguration *cfg = [SCStreamConfiguration new];
   cfg.sourceRect = CGRectOffset(visible, -screen.origin.x, -screen.origin.y);
-  cfg.width = MAX(2, (size_t)ceil(bounds.size.width * _scale - 0.01));
-  cfg.height = MAX(2, (size_t)ceil(bounds.size.height * _scale - 0.01));
+  cfg.width = evenSize(bounds.size.width * _scale);
+  cfg.height = evenSize(bounds.size.height * _scale);
   if (!CGRectEqualToRect(visible, bounds)) {  // the part outside of the display stays black
     cfg.destinationRect = CGRectMake((visible.origin.x - bounds.origin.x) * _scale, (visible.origin.y - bounds.origin.y) * _scale,
                                      visible.size.width * _scale, visible.size.height * _scale);
@@ -325,6 +332,10 @@ static double timeOf(CMSampleBufferRef sample) {
 /// Whether frames show the window as it is now. Starts an update if they do not.
 - (BOOL)isCurrent {
   if (_window == kCGNullWindowID) {
+    if (_stopWhenAsleep && CGDisplayIsAsleep(_display)) {
+      [self endWithMessage:@"display went to sleep"];
+      return NO;
+    }
     if (CGDisplayIsActive(_display) && CGRectEqualToRect(CGDisplayBounds(_display), _bounds)) return YES;
     [self refresh];
     return NO;
@@ -471,6 +482,12 @@ static napi_value start(napi_env env, napi_callback_info info) {
   }
   napi_unref_threadsafe_function(env, frames);
   napi_unref_threadsafe_function(env, ends);
+  napi_value stopWhenAsleep;
+  bool sleep = false;
+  if (napi_get_named_property(env, argv[0], "stopWhenAsleep", &stopWhenAsleep) == napi_ok) {
+    napi_get_value_bool(env, stopWhenAsleep, &sleep);
+  }
+  capture.stopWhenAsleep = sleep;
   capture.frames = frames;
   capture.ends = ends;
   [capture start];
@@ -482,9 +499,21 @@ static napi_value start(napi_env env, napi_callback_info info) {
   return stop;
 }
 
+static napi_value displayAsleep(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1], asleep;
+  uint32_t display = 0;
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  napi_get_value_uint32(env, argv[0], &display);
+  napi_get_boolean(env, CGDisplayIsAsleep(display), &asleep);
+  return asleep;
+}
+
 NAPI_MODULE_INIT() {
   napi_value fn;
   napi_create_function(env, "start", NAPI_AUTO_LENGTH, start, nullptr, &fn);
   napi_set_named_property(env, exports, "start", fn);
+  napi_create_function(env, "displayAsleep", NAPI_AUTO_LENGTH, displayAsleep, nullptr, &fn);
+  napi_set_named_property(env, exports, "displayAsleep", fn);
   return exports;
 }

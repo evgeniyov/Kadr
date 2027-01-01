@@ -66,8 +66,11 @@ function bakeConcealed(layers) {
   const end = objects.findLastIndex((o) => o.type === 'conceal') + 1;
   if (!end) return layers;
   if (!backdrop) return flatten(layers, end, null, cache);
-  const plain = flatten(layers, end, null);
-  if (sameImage(draw(plain, backdrop).canvas, draw(layers, backdrop, { cache }).canvas)) return plain;
+  // If a custom backdrop may contain covered pixels, bake it without retaining the source.
+  if (backdrop.type !== 'image' || !objects.some((o) => o.type === 'conceal' && o.opaque)) {
+    const plain = flatten(layers, end, null);
+    if (sameImage(draw(plain, backdrop).canvas, draw(layers, backdrop, { cache }).canvas)) return plain;
+  }
   // The backdrop took part in what was concealed: a blur next to it, an arrow under the
   // conceal object that leaves the image, another auto-crop. Then it becomes part of the base too.
   const last = objects.findLastIndex((o) => o.type === 'conceal' || o.type === 'spotlight') + 1;

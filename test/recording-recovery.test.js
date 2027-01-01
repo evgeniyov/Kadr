@@ -58,6 +58,7 @@ function harness(t, failure = null, library = undefined) {
       systemPreferences: { getMediaAccessStatus: () => 'granted' }, powerSaveBlocker: { start: () => 1, stop() {} }, globalShortcut: {}, shell: {} },
     './context': ctx, './basics': { toBuffer: (b) => b }, './recording/post': post,
     './recording/sink': { ChunkSink: PartialSink },
+    './recording/replay': { createReplay: () => ({ register() {}, sync() {}, state: () => 'off', onWorkerEvent() {} }) },
     './recording/editor': { register() {} }, './recording/dev-fakes': {},
     './recording/sources': { screenSourceId: async () => 'screen:1:0' },
     './recording/windows': {

@@ -74,6 +74,10 @@ enum Router {
         case "removeBackground":
             guard #available(macOS 14.0, *) else { throw HelperError.unsupported("removeBackground requires macOS 14") }
             return try await onVisionQueue { try removeBackground(args) }
+        case "subtitleLocales": return await Subtitles.locales()
+        case "subtitleTranscribe": return try await Subtitles.transcribe(args)
+        case "subtitleCancel": return try await Subtitles.cancel(args)
+        case "subtitleImage": return try await onWorkQueue { try renderSubtitleImage(args) }
         case "audioStart": return try await Audio.start(args)
         case "audioPause": return try Audio.pause()
         case "audioResume": return try Audio.resume()
