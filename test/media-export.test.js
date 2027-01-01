@@ -10,6 +10,10 @@ const { ffmpegPath } = require('../src/main/ffmpeg');
 const bin = ffmpegPath();
 const plan = require('../src/renderer/recorder/shared/export-plan.mjs');
 const { sanitizeSpec } = require('../src/main/recording/export-spec');
+// Kadr ships FFmpeg 8 and reads options from files (-/metadata), which came with version 7.
+// The Linux CI job has an older one; the macOS job runs these tests with the shipped build.
+const ffmpegMajor = Number(/ffmpeg version n?(\d+)/.exec(spawnSync(bin, ['-version'], { encoding: 'utf8' }).stdout)?.[1] ?? Infinity);
+const skip = ffmpegMajor < 7 && `FFmpeg ${ffmpegMajor} cannot read options from files`;
 // Only lavfi-generated frames and tones, temporary files, and local file/pipe protocols.
 test('real ffmpeg export keeps exactly the selected synthetic AAC track', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kadr-media-regression-'));
@@ -99,7 +103,7 @@ function landmarks(file, { width, height }, fps, expected) {
   }));
 }
 
-test('click zoom: exports centre the clicks at their time, move smoothly and match the preview', async (t) => {
+test('click zoom: exports centre the clicks at their time, move smoothly and match the preview', { skip }, async (t) => {
   const post = require('../src/main/recording/post');
   const { viewRect } = require('../src/renderer/recorder/shared/click-zoom.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kadr-click-zoom-'));
@@ -216,7 +220,7 @@ test('clicks keep their moment and place through exports without zoom', async (t
   assert.equal(plan.exportMode(src, none), 'copy', 'no marks left, nothing to zoom');
 });
 
-test('long click histories survive MP4 and WebM remux without going in a command-line argument', async (t) => {
+test('long click histories survive MP4 and WebM remux without going in a command-line argument', { skip }, async (t) => {
   const post = require('../src/main/recording/post');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kadr-click-metadata-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
