@@ -9,7 +9,9 @@ const { EventEmitter } = require('node:events');
 const atomic = require('../src/main/atomic-file');
 
 const source = path.resolve(__dirname, '../src/main/library.js');
-const shot = (id, extra) => ({ id, file: `${id}.png`, thumb: `${id}.thumb.jpg`, text: `text of ${id}`, version: 0, created: Date.now(), width: 10, height: 10, ...extra });
+// One moment for every item: the list is sorted by time, so a clock tick between two items would reorder them.
+const created = Date.now();
+const shot = (id, extra) => ({ id, file: `${id}.png`, thumb: `${id}.thumb.jpg`, text: `text of ${id}`, version: 0, created, width: 10, height: 10, ...extra });
 function makeDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kadr-library-undo-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
