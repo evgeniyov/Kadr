@@ -1,6 +1,7 @@
 'use strict';
-// Window frames for the recorder on macOS, from native/mac/window-capture. Chromium's own
-// window capture makes macOS put a sharing badge over the window's traffic lights.
+// Frames for the recorder on macOS, from native/mac/window-capture. Chromium's own window
+// capture makes macOS put a sharing badge over the window's traffic lights, and its display
+// capture cannot leave the recording indicator out.
 
 const path = require('path');
 const { app, sharedTexture } = require('electron');
@@ -24,10 +25,12 @@ function load() {
 }
 
 const available = () => !!load();
+const displayAsleep = (id) => load().displayAsleep(id);
 
-// Sends the frames of a window to the page, which reads them with kadr.onVideoFrame().
-// → stop(). onEnd(message) is called once when the window or the capture is gone.
-function start(webContents, { windowId, scale, fps }, onEnd) {
+// target: { windowId } or { displayId, hiddenWindowIds, stopWhenAsleep }. Sends the frames to the page, which
+// reads them with kadr.onVideoFrame(). → stop(). onEnd(message) is called once when the
+// window, the display or the capture is gone.
+function start(webContents, { scale, fps, ...target }, onEnd) {
   let failed = false;
   const onFrame = ({ surface, width, height, timestamp, release }) => {
     if (webContents.isDestroyed()) return release();
@@ -48,8 +51,8 @@ function start(webContents, { windowId, scale, fps }, onEnd) {
       .catch(() => {}) // the page is closing
       .finally(() => texture.release());
   };
-  const stop = load().start({ windowId, scale, fps }, onFrame, onEnd);
+  const stop = load().start({ ...target, scale, fps }, onFrame, onEnd);
   return stop;
 }
 
-module.exports = { available, start };
+module.exports = { available, displayAsleep, start };

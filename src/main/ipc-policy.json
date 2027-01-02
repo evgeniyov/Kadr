@@ -16,19 +16,21 @@
       "app:version",
       "library:clear",
       "native:capabilities",
-      "native:prepare-translation",
-      "native:translation-languages",
-      "native:translation-status",
       "settings:get",
       "settings:reset",
       "settings:set",
+      "translation:cancel",
+      "translation:download",
+      "translation:packs",
+      "translation:remove",
       "win:close",
       "win:params"
     ],
     "send": [],
     "on": [
       "settings:changed",
-      "settings:tab"
+      "settings:tab",
+      "translation:progress"
     ],
     "internal": []
   },
@@ -58,6 +60,7 @@
       "app:locale",
       "library:copy",
       "library:delete",
+      "library:favorite",
       "library:list",
       "library:open",
       "library:pin",
@@ -132,14 +135,15 @@
     "invoke": [
       "app:locale",
       "recorder:control",
+      "recorder:controls-hover",
       "recorder:get-state",
       "settings:get",
       "win:close",
-      "win:params",
-      "win:set-ignore-mouse"
+      "win:params"
     ],
     "send": [],
     "on": [
+      "recorder:controls-left",
       "recorder:level",
       "recorder:state",
       "settings:changed"
@@ -190,7 +194,11 @@
       "recorder:export",
       "recorder:export-cancel",
       "recorder:file-exists",
+      "recorder:keep-original",
       "recorder:open-editor",
+      "recorder:subtitle-cancel",
+      "recorder:subtitle-generate",
+      "recorder:subtitle-locales",
       "recorder:video-url",
       "settings:get",
       "win:close",
@@ -201,6 +209,7 @@
     ],
     "on": [
       "recorder:export-progress",
+      "recorder:subtitle-progress",
       "settings:changed"
     ],
     "internal": [
@@ -292,7 +301,6 @@
       "library:update-image",
       "native:capabilities",
       "native:ocr",
-      "native:prepare-translation",
       "native:remove-bg",
       "native:translate",
       "native:translate-list",
@@ -300,6 +308,7 @@
       "pin:create",
       "settings:get",
       "settings:set",
+      "translation:download",
       "win:close",
       "win:focus",
       "win:hide",
@@ -311,7 +320,8 @@
     ],
     "on": [
       "editor:save-and-close",
-      "settings:changed"
+      "settings:changed",
+      "translation:progress"
     ],
     "internal": [
       "app:grant-file"

@@ -1,5 +1,17 @@
 # Kadr changelog
 
+## Unreleased
+
+- Save a new recording under another name and only that file stays. An untouched recording is moved to the place you choose. After an edited export, the full recording goes to the Trash when you close the editor, unless you keep it.
+- Translate in 56 languages on your computer, offline. Kadr detects the language of a screenshot and offers to download its pack. Manage packs in the new **Translation** settings. The open packs come from Mozilla, and they replace the languages that macOS downloaded for Kadr. Translation now also works offline on Windows and on macOS versions before 26.
+- Choose how a recording is shown on the screen: the control bar, a softly pulsing red dot, or nothing. Put it at the top, at the bottom, or in a corner. Point at the dot to open the controls. On macOS, the indicator now also stays on the screen while you record your only display, and the video does not contain it.
+- Star screenshots and recordings in the library. Favorites are never removed automatically, do not count toward the limit, and have a filter of their own.
+- Zoom to clicks in the video editor. The picture smoothly moves in on the places you clicked and back out. Choose 1.5x or 2x and remove the clicks you do not need on the timeline. It works for recordings made from this version on: they remember the time and place of clicks, and the file you share carries them too.
+- Save the last 30 seconds of the screen on macOS 14 and later. Turn on the buffer in the menu bar or in the recording settings, then save a clip from the menu bar or with a shortcut. Clips have no sound. The buffer stays in memory and is off after Kadr restarts.
+- Make subtitles from speech in the video editor on macOS 26 and later, in Russian and English. The speech is recognized on your Mac. Correct the lines, then save them as an SRT file next to the video or also draw them into the picture.
+- Hide personal data in a screenshot with one button: email addresses, phone numbers, bank cards, IBANs, keys and passwords. Each find gets its own cover that you can move or delete. Check the picture by eye, because the search can miss things.
+- On macOS, text recognition no longer misses small text in large screenshots, such as a whole display. This also helps copying text, translation and search in the library.
+
 ## 1.0.21, 26 December 2026
 
 - Highlighted clicks no longer leave pieces of the yellow ring in a video when the picture on the screen does not change.

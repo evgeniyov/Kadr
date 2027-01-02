@@ -21,6 +21,7 @@ const ACTIONS = {
   recordStop: () => ctx.modules.recording?.stop(),
   recordPauseResume: () => ctx.modules.recording?.togglePause(),
   recordMuteUnmute: () => ctx.modules.recording?.toggleMicMuted(),
+  recordReplay: () => ctx.modules.recording?.saveReplay(),
   openClipboard: () => ctx.modules.tray?.openClipboard(),
   pinClipboard: () => ctx.modules.tray?.pinClipboard(),
   library: () => ctx.modules.library?.openWindow(),

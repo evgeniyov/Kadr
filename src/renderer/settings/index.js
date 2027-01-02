@@ -6,6 +6,7 @@ import { RECORDING_FORMATS, RECORDING_FPS, RECORDING_QUALITIES, enumerateMicroph
 const ICONS = {
   general: '<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   capture: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/>',
+  translate: '<path d="M4 5.5h8M8 3.5v2M6 5.5c.3 3.4 2.3 6 5 7.2M10.2 5.5c-.6 3.4-3 6.1-6.2 7.2"/><path d="M12.5 20.5l4-10 4 10M14 17h5"/>',
   hotkeys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
   recording: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',
   editor: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
@@ -28,7 +29,7 @@ const COLOR_FORMATS = [
 
 const HOTKEYS = [
   ['settings.group.hotCapture', ['area', 'fullscreen', 'window', 'activeWindow', 'repeatArea', 'scrolling', 'ocr', 'translate', 'colorPicker', 'delayed']],
-  ['settings.group.hotRecord', ['record', 'recordStop', 'recordPauseResume', 'recordMuteUnmute']],
+  ['settings.group.hotRecord', ['record', 'recordStop', 'recordPauseResume', 'recordMuteUnmute', ...(kadr.platform === 'darwin' ? ['recordReplay'] : [])]],
   ['settings.group.hotOther', ['openClipboard', 'pinClipboard', 'library', 'settings']],
 ];
 
@@ -279,48 +280,56 @@ setInterval(async () => {
   if (JSON.stringify(p) !== old.dataset.perms) old.replaceWith(await permissionsGroup());
 }, 2000);
 
-// Translation of recognised text (macOS on-device models, downloaded once by the system).
-async function translateGroup() {
-  const [status, codes] = await Promise.all([
-    kadr.invoke('native:translation-status').catch(() => 'unsupported'),
-    kadr.invoke('native:translation-languages').catch(() => []),
-  ]);
-  const targets = [...new Set([...codes, 'ru', 'en', get('translateTo')])]
-    .map((code) => [code, languageName(code).replace(/^./u, (c) => c.toUpperCase())])
-    .sort((a, b) => a[1].localeCompare(b[1], getLang()));
-  const langs =
-    status === 'installed'
-      ? el('span.perm.ok', el('i'), t('settings.translateReady'))
-      : status === 'supported'
-        ? [
-            el('span.perm', el('i'), t('settings.translateMissing')),
-            el(
-              'button.btn.primary',
-              {
-                onclick: async (e) => {
-                  const button = e.currentTarget;
-                  button.disabled = true;
-                  try { await kadr.invoke('native:prepare-translation', {}); }
-                  catch (error) { console.warn('translation language setup failed', error); toast(t('settings.translateSetupFailed'), 4000); }
-                  finally {
-                    button.disabled = false;
-                    if (currentTab === 'capture') await renderTab('capture');
-                  }
-                },
-              },
-              t('settings.translateDownload')
-            ),
-          ]
-        : el('span.faint', t('settings.translateOnline'));
-  return group('settings.group.translate', [
-    row(
-      'settings.translateTo',
-      select('translateTo', targets),
-      'settings.translateToHint'
-    ),
-    row('settings.translateLangs', langs, status === 'installed' ? 'settings.translateHint' : null),
-  ]);
+// Language packs for translation.
+const packRows = new Map(); // code → update(changes)
+
+const capitalized = (code) => languageName(code).replace(/^./u, (c) => c.toUpperCase());
+
+function packRow(pack) {
+  const { code } = pack;
+  const size = pack.size ? el('small', t('translate.size', { n: Math.round(pack.size / 1e6) })) : null;
+  const bar = el('progress', { max: 1, 'aria-label': capitalized(code) });
+  const control = el('div.row-control');
+  const button = (label, onclick) => el('button.btn', { onclick }, label);
+  const download = async () => {
+    update({ progress: 0 });
+    try {
+      update({ installed: await kadr.invoke('translation:download', code), progress: null });
+    } catch (error) {
+      console.warn('language pack download failed', error);
+      toast(t('settings.packs.failed'), 4000);
+      update({ progress: null });
+    }
+  };
+  const remove = async () => {
+    await kadr.invoke('translation:remove', code);
+    update({ installed: false });
+  };
+  let shown = null;
+  function update(changes) {
+    Object.assign(pack, changes);
+    bar.value = pack.progress ?? 0;
+    const state = pack.progress != null ? 'loading' : pack.installed ? 'installed' : 'absent';
+    if (state === shown) return;
+    shown = state;
+    control.replaceChildren(...{
+      loading: () => [bar, button(t('common.cancel'), () => kadr.invoke('translation:cancel', code))],
+      installed: () => [el('span.perm.ok', el('i'), t('settings.packs.ready')), button(t('common.delete'), remove)],
+      absent: () => [button(t('translate.download'), download)],
+    }[state]());
+  }
+  update({});
+  packRows.set(code, update);
+  return el('div.row', { dataset: { name: `${code} ${languageName(code)}`.toLowerCase() } }, el('div.row-label', el('span', capitalized(code)), size), control);
 }
+
+// Downloads also start from the editor and from "Translate Text on Screen".
+kadr.on('translation:progress', async ({ code, progress }) => {
+  if (currentTab !== 'translate') return;
+  if (progress != null) return packRows.get(code)?.({ progress });
+  const pack = (await kadr.invoke('translation:packs')).find((p) => p.code === code);
+  packRows.get(code)?.(pack);
+});
 
 async function micOptions() {
   const devices = await enumerateMicrophones();
@@ -399,7 +408,26 @@ const TABS = {
       group('settings.group.window', [isMac ? row('settings.windowShadow', toggle('windowCapture.shadow')) : null, row('settings.windowBackdrop', toggle('windowCapture.backdrop'))]),
       group('settings.group.scrolling', [row('settings.scrollAuto', toggle('scrolling.auto')), row('settings.scrollMaxHeight', number('scrolling.maxHeight', { min: 2000, max: 32000, step: 1000 }))]),
       group('settings.group.color', [row('settings.colorFormat', select('colorFormat', COLOR_FORMATS.map(([v, ex]) => [v, ex]))) ]),
-      await translateGroup(),
+    ];
+  },
+
+  async translate() {
+    const packs = await kadr.invoke('translation:packs');
+    const byName = (a, b) => a[1].localeCompare(b[1], getLang());
+    const targets = [...packs.map((p) => p.code), 'en'].map((code) => [code, capitalized(code)]).sort(byName);
+    // Packs in use come first, then the one for the chosen language.
+    const rank = (p) => (p.installed || p.progress != null ? 0 : p.code === get('translateTo') ? 1 : 2);
+    packs.sort((a, b) => rank(a) - rank(b) || byName([0, languageName(a.code)], [0, languageName(b.code)]));
+    packRows.clear();
+    const rows = packs.map(packRow);
+    const filter = el('input.input', {
+      type: 'search', placeholder: t('settings.packs.search'), 'aria-label': t('settings.packs.search'),
+      oninput: (e) => rows.forEach((r) => r.classList.toggle('hidden', !r.dataset.name.includes(e.target.value.trim().toLowerCase()))),
+    });
+    return [
+      group(null, [row('settings.translateTo', select('translateTo', targets), 'settings.translateToHint')]),
+      el('p.hint-text', t('settings.packs.hint')),
+      group('settings.group.packs', [el('div.row.pack-search', filter), ...rows]),
     ];
   },
 
@@ -428,6 +456,16 @@ const TABS = {
           )
         ),
         row('settings.rec.countdown', number('recording.countdown', { min: 0, max: 10 })),
+      ]),
+      kadr.platform === 'darwin' && group(null, [
+        row('recorder.replay.mode', el('label.switch', el('input', {
+          id: 'recording-replay', type: 'checkbox', checked: !!get('recording.replay'),
+          onchange: (e) => set('recording.replay', e.target.checked),
+        }), el('span')), 'recorder.replay.hint'),
+      ]),
+      group('settings.group.indicator', [
+        row('settings.rec.indicator', segmented('recording.indicator', ['bar', 'dot', 'none'].map((v) => [v, t(`settings.rec.indicator.${v}`)])), 'settings.rec.indicatorHint'),
+        row('settings.rec.indicatorPosition', select('recording.indicatorPosition', ['bottom', 'bottom-left', 'bottom-right', 'top', 'top-left', 'top-right'].map((v) => [v, t(`settings.rec.indicatorPosition.${v}`)]))),
       ]),
       group('settings.group.audio', [
         row('settings.rec.mic', toggle('recording.mic')),
@@ -515,7 +553,7 @@ const TABS = {
       group('settings.group.library', [
         row('settings.libraryEnabled', toggle('library.enabled')),
         row('settings.libraryMax', number('library.maxItems', { min: 10, max: 100000, step: 10 })),
-        row('settings.libraryKeepDays', number('library.keepDays', { min: 0, max: 3650 })),
+        row('settings.libraryKeepDays', number('library.keepDays', { min: 0, max: 3650 }), 'settings.libraryKeepHint'),
       ]),
       el(
         'div',
@@ -586,13 +624,18 @@ async function renderTab(id) {
 
 const { params } = await initPage({
   onSettings: (s, patch, { langChanged }) => {
-    if (langChanged || (patch?.translateTo && currentTab === 'capture')) renderTab(currentTab);
-    else if (patch?.recording?.resolution !== undefined) {
-      const field = $('#recording-resolution');
-      if (field) field.value = String(s.recording.resolution);
+    if (langChanged) renderTab(currentTab);
+    else {
+      if (patch?.recording?.resolution !== undefined) {
+        const field = $('#recording-resolution');
+        if (field) field.value = String(s.recording.resolution);
+      }
+      if (patch?.recording?.replay !== undefined) {
+        const field = $('#recording-replay');
+        if (field) field.checked = s.recording.replay === true;
+      }
     }
   },
 });
 kadr.on('settings:tab', (tab) => renderTab(tab));
-window.addEventListener('focus', () => { if (currentTab === 'capture') renderTab('capture'); });
 renderTab(params.tab || 'general');

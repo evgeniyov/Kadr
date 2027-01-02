@@ -114,6 +114,11 @@ function buildMenu() {
             : []),
         ]
       : [{ label: t('action.record'), accelerator: accel('record'), click: () => rec?.openPanel(), enabled: !!rec }]),
+    ...(rec?.replayAvailable ? [
+      { label: t(recState.replay === 'paused' ? 'recorder.replay.paused' : 'recorder.replay.mode'), type: 'checkbox',
+        checked: !!recState.replay && recState.replay !== 'off', click: () => rec.toggleReplay() },
+      { label: t('recorder.replay.save'), accelerator: accel('recordReplay'), enabled: recState.replay === 'buffering', click: () => rec.saveReplay() },
+    ] : []),
     { type: 'separator' },
     { label: t('action.ocr'), accelerator: accel('ocr'), click: capture('ocr') },
     { label: t('action.translate'), accelerator: accel('translate'), click: capture('translate') },
@@ -141,9 +146,21 @@ function refresh() {
   if (!tray) return;
   tray.setImage(trayIcon());
   const rec = recState.status === 'recording' || recState.status === 'paused';
-  if (ctx.isMac) tray.setTitle(rec ? ` ${formatElapsed(recState.elapsedMs)}` : '', { fontType: 'monospacedDigit' });
-  tray.setToolTip(rec ? ctx.t('tray.recording', { time: formatElapsed(recState.elapsedMs) }) : 'Kadr');
+  updateTitle();
+  tray.setToolTip(rec ? ctx.t('tray.recording', { time: formatElapsed(recState.elapsedMs) }) :
+    replayOn() ? ctx.t(recState.replay === 'paused' ? 'recorder.replay.paused' : 'recorder.replay.capturing') : 'Kadr');
   tray.setContextMenu(buildMenu());
+}
+
+function replayOn() {
+  return !!recState.replay && recState.replay !== 'off';
+}
+
+function updateTitle() {
+  if (!ctx.isMac) return;
+  const rec = recState.status === 'recording' || recState.status === 'paused';
+  const replay = replayOn() ? ctx.t(recState.replay === 'paused' ? 'recorder.replay.badgePaused' : 'recorder.replay.badge') : '';
+  tray.setTitle(rec ? ` ${formatElapsed(recState.elapsedMs)}` : replay, { fontType: 'monospacedDigit' });
 }
 
 function isRecordingActive() {
@@ -153,7 +170,7 @@ function isRecordingActive() {
 // The icon can be hidden in settings. While a recording runs it is shown anyway, because
 // it is the way to stop a full-screen recording when the control bar is hidden.
 function syncVisibility() {
-  const want = ctx.settings.get('showTrayIcon') !== false || isRecordingActive();
+  const want = ctx.settings.get('showTrayIcon') !== false || isRecordingActive() || replayOn();
   if (want && !tray) {
     tray = new Tray(trayIcon());
     tray.setToolTip('Kadr');
@@ -178,13 +195,13 @@ function register() {
   });
   const rec = ctx.modules.recording;
   rec?.events?.on('state', (s) => {
-    const changed = s.status !== recState.status || s.micMuted !== recState.micMuted;
+    const changed = s.status !== recState.status || s.micMuted !== recState.micMuted || s.replay !== recState.replay;
     recState = s;
     if (changed) {
       syncVisibility();
       refresh();
     } else if (tray) {
-      if (ctx.isMac) tray.setTitle(s.status === 'recording' || s.status === 'paused' ? ` ${formatElapsed(s.elapsedMs)}` : '', { fontType: 'monospacedDigit' });
+      updateTitle();
     }
   });
   // Pins count changes the menu; rebuild when windows come and go.

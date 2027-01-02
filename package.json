@@ -18,6 +18,7 @@
     "test": "node --test test/*.test.js native/test/rpc.test.js",
     "test:electron": "electron test/integration/electron-smoke.cjs",
     "test:window-recording": "electron test/integration/window-recording.cjs",
+    "test:replay": "electron test/integration/replay.cjs --dev",
     "build:ffmpeg": "bash scripts/build-ffmpeg.sh"
   },
   "devDependencies": {
@@ -25,6 +26,7 @@
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
+    "@browsermt/bergamot-translator": "0.4.9",
     "jsqr": "^1.4.0",
     "koffi": "^3.3.1",
     "tesseract.js": "^7.0.0"

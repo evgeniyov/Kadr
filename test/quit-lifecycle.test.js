@@ -37,3 +37,21 @@ test('overlapping quit requests share a barrier and a failed barrier can be retr
   assert.equal(h.attempt(), true); await tick();
   assert.equal(calls, 2); assert.equal(h.stats().retries, 1);
 });
+test('the app stays until closed video editors have put recordings into the Trash', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/index.js'), 'utf8');
+  const begin = source.indexOf("app.on('will-quit'");
+  let handler, discard, quits = 0, stops = 0;
+  let pending = new Promise((resolve) => { discard = resolve; }).then(() => { pending = null; });
+  vm.runInNewContext(source.slice(begin, source.indexOf('\n});', begin) + 4), {
+    ctx: { modules: { recording: { pendingDiscards: () => pending } }, settings: { saveNow() { stops++; } } },
+    require: () => ({ globalShortcut: { unregisterAll() {} } }),
+    app: { on: (_, fn) => { handler = fn; }, quit() { quits++; } },
+  });
+  const attempt = () => { let prevented = false; handler({ preventDefault() { prevented = true; } }); return prevented; };
+  assert.equal(attempt(), true); await tick();
+  assert.deepEqual([quits, stops], [0, 0]);
+  discard(); await tick();
+  assert.equal(quits, 1);
+  assert.equal(attempt(), false);
+  assert.equal(stops, 1);
+});

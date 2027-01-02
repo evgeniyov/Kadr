@@ -1,5 +1,6 @@
 // Renderer-side helpers shared by every window (ES module).
 import { t, setLang, resolveLang, getLang, plural } from './i18n/index.mjs';
+import { languageNameIn } from './language-name.mjs';
 
 export { t, plural, getLang };
 
@@ -55,12 +56,7 @@ export function setSettings(patch) {
 }
 
 // Language name in the UI language: 'de' → 'немецкий' / 'German'.
-export function languageName(code) {
-  if (!code) return '';
-  // Chinese is told apart by its script, not by a region.
-  const id = { zh: 'zh-Hans', 'zh-TW': 'zh-Hant' }[code] || code;
-  return new Intl.DisplayNames([getLang()], { type: 'language', languageDisplay: 'standard' }).of(id) || code;
-}
+export const languageName = (code) => languageNameIn(getLang(), code);
 
 // Translate elements: data-i18n (text), data-i18n-tip (tooltip),
 // data-i18n-title (title), data-i18n-placeholder (placeholder).
@@ -113,6 +109,7 @@ export function toast(message, ms = 1800) {
     setTimeout(() => n.remove(), 220);
   };
   setTimeout(hide, ms);
+  hide.update = (text) => { n.textContent = text; };
   return hide;
 }
 

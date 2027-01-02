@@ -82,6 +82,13 @@ export function dominantBorderColor(target, t) {
 
 function pixelate(ctx, o, r, t, env) {
   const block = Math.max(2, Math.round(sizePx(o, 'conceal') * 1.4));
+  if (o.opaque) {
+    // Replace every pixel. Sampling the source can leave readable text or alpha holes.
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#30343b';
+    ctx.fillRect(t.dx, t.dy, t.w, t.h);
+    return;
+  }
   const cols = Math.max(1, Math.ceil(t.w / block));
   const rows = Math.max(1, Math.ceil(t.h / block));
   const s = env.scratch(0, cols, rows);

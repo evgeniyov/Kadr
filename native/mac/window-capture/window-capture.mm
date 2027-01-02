@@ -4,12 +4,17 @@
 // window or its app. A stream of the display that leaves out the other windows is not marked
 // that way, so this module captures the display, cropped to the window.
 //
+// The same way it captures a whole display without Kadr's recording indicator, which macOS 15
+// and later would record in spite of its content protection.
+//
 // It runs inside the app, not in kadr-helper, because Electron needs the IOSurface of a
 // frame in its own process to hand it to a renderer without copying pixels.
 //
 //   start({ windowId, scale, fps }, onFrame, onEnd) -> stop()
+//   start({ displayId, hiddenWindowIds, scale, fps, stopWhenAsleep }, onFrame, onEnd) -> stop()
 //     onFrame({ surface: Buffer(IOSurfaceRef), width, height, timestamp, release })
-//     onEnd(message)   once, when the window or the stream is gone
+//     onEnd(message)   once, when the window, the display or the stream is gone
+//   displayAsleep(displayId) -> boolean
 
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -21,8 +26,10 @@ static const int64_t kSettle = 50 * NSEC_PER_MSEC;
 static const int64_t kWatch = 250 * NSEC_PER_MSEC;
 
 static const int kListingAttempts = 5;
+static const int kDisplayAttempts = 20;
 
 @interface WindowCapture : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(nonatomic) BOOL stopWhenAsleep;
 @property(nonatomic) napi_threadsafe_function frames;
 @property(nonatomic) napi_threadsafe_function ends;
 @end
@@ -36,7 +43,9 @@ struct Frame {
 @implementation WindowCapture {
   dispatch_queue_t _queue;  // every ivar below is used only here
   SCStream *_stream;
-  CGWindowID _window;
+  CGWindowID _window;  // none when a whole display is captured
+  NSSet<NSNumber *> *_hidden;  // windows left out of a whole display
+  int _attempts;
   pid_t _pid;
   double _scale;
   int _fps;
@@ -59,6 +68,14 @@ struct Frame {
     _fps = fps;
     _updating = YES;
     _unlisted = [NSCountedSet set];
+  }
+  return self;
+}
+
+- (instancetype)initWithDisplay:(CGDirectDisplayID)display hidden:(NSSet<NSNumber *> *)hidden scale:(double)scale fps:(int)fps {
+  if ((self = [self initWithWindow:kCGNullWindowID scale:scale fps:fps])) {
+    _display = display;
+    _hidden = hidden;
   }
   return self;
 }
@@ -142,13 +159,18 @@ static CGDirectDisplayID displayOf(CGRect bounds) {
 
 // ---- Stream --------------------------------------------------------------------
 
+/// Chromium rejects a 4:2:0 surface with an odd side.
+static size_t evenSize(double size) {
+  return MAX(2, ((size_t)ceil(size - 0.01) + 1) / 2 * 2);
+}
+
 - (SCStreamConfiguration *)configurationFor:(CGRect)bounds {
   CGRect screen = CGDisplayBounds(_display);
   CGRect visible = CGRectIntersection(bounds, screen);
   SCStreamConfiguration *cfg = [SCStreamConfiguration new];
   cfg.sourceRect = CGRectOffset(visible, -screen.origin.x, -screen.origin.y);
-  cfg.width = MAX(2, (size_t)ceil(bounds.size.width * _scale - 0.01));
-  cfg.height = MAX(2, (size_t)ceil(bounds.size.height * _scale - 0.01));
+  cfg.width = evenSize(bounds.size.width * _scale);
+  cfg.height = evenSize(bounds.size.height * _scale);
   if (!CGRectEqualToRect(visible, bounds)) {  // the part outside of the display stays black
     cfg.destinationRect = CGRectMake((visible.origin.x - bounds.origin.x) * _scale, (visible.origin.y - bounds.origin.y) * _scale,
                                      visible.size.width * _scale, visible.size.height * _scale);
@@ -166,6 +188,7 @@ static CGDirectDisplayID displayOf(CGRect bounds) {
 /// Builds the filter for the current windows and starts the stream or updates it.
 - (void)refresh {
   _updating = YES;
+  if (_window == kCGNullWindowID) return [self refreshDisplay];
   NSDictionary *info = infoOf(_window);
   if (!info) return [self endWithMessage:@"window closed"];
   CGRect bounds = boundsOf(info);
@@ -186,8 +209,29 @@ static CGDirectDisplayID displayOf(CGRect bounds) {
   }];
 }
 
+- (void)refreshDisplay {
+  if (!CGDisplayIsActive(_display)) return [self endWithMessage:@"display is gone"];
+  CGRect bounds = CGDisplayBounds(_display);
+  [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                             onScreenWindowsOnly:NO
+                                               completionHandler:^(SCShareableContent *content, NSError *error) {
+    dispatch_async(self->_queue, ^{
+      if (self->_ended) return;
+      if (!content) return [self endWithMessage:error.localizedDescription ?: @"no shareable content"];
+      NSMutableSet *listed = [NSMutableSet set];
+      for (SCWindow *w in content.windows) [listed addObject:@(w.windowID)];
+      if (![self->_hidden isSubsetOfSet:listed]) {  // a new window takes a moment to be listed
+        if (++self->_attempts > kDisplayAttempts) return [self endWithMessage:@"the indicator cannot be left out"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kSettle), self->_queue, ^{ if (!self->_ended) [self refreshDisplay]; });
+        return;
+      }
+      [self applyContent:content bounds:bounds foreign:self->_hidden];
+    });
+  }];
+}
+
 - (void)applyContent:(SCShareableContent *)content bounds:(CGRect)bounds foreign:(NSSet *)foreign {
-  CGDirectDisplayID wanted = displayOf(bounds);
+  CGDirectDisplayID wanted = _window == kCGNullWindowID ? _display : displayOf(bounds);
   SCDisplay *display = nil;
   for (SCDisplay *d in content.displays) if (d.displayID == wanted) display = d;
   if (!display) {
@@ -287,6 +331,15 @@ static double timeOf(CMSampleBufferRef sample) {
 
 /// Whether frames show the window as it is now. Starts an update if they do not.
 - (BOOL)isCurrent {
+  if (_window == kCGNullWindowID) {
+    if (_stopWhenAsleep && CGDisplayIsAsleep(_display)) {
+      [self endWithMessage:@"display went to sleep"];
+      return NO;
+    }
+    if (CGDisplayIsActive(_display) && CGRectEqualToRect(CGDisplayBounds(_display), _bounds)) return YES;
+    [self refresh];
+    return NO;
+  }
   NSDictionary *info = infoOf(_window);
   if (!info) {
     [self endWithMessage:@"window closed"];
@@ -382,6 +435,22 @@ static double numberOf(napi_env env, napi_value object, const char *name) {
   return n;
 }
 
+static NSSet<NSNumber *> *numbersOf(napi_env env, napi_value object, const char *name) {
+  NSMutableSet *numbers = [NSMutableSet set];
+  napi_value array;
+  uint32_t length = 0;
+  napi_get_named_property(env, object, name, &array);
+  if (napi_get_array_length(env, array, &length) != napi_ok) return numbers;
+  for (uint32_t i = 0; i < length; i++) {
+    napi_value v;
+    double n = 0;
+    napi_get_element(env, array, i, &v);
+    napi_get_value_double(env, v, &n);
+    [numbers addObject:@((CGWindowID)n)];
+  }
+  return numbers;
+}
+
 static napi_value onStop(napi_env env, napi_callback_info info) {
   void *data;
   napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data);
@@ -393,9 +462,15 @@ static napi_value start(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3];
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-  WindowCapture *capture = [[WindowCapture alloc] initWithWindow:(CGWindowID)numberOf(env, argv[0], "windowId")
-                                                           scale:numberOf(env, argv[0], "scale")
-                                                             fps:(int)numberOf(env, argv[0], "fps")];
+  double scale = numberOf(env, argv[0], "scale");
+  int fps = (int)numberOf(env, argv[0], "fps");
+  CGWindowID window = (CGWindowID)numberOf(env, argv[0], "windowId");
+  WindowCapture *capture = window != kCGNullWindowID
+      ? [[WindowCapture alloc] initWithWindow:window scale:scale fps:fps]
+      : [[WindowCapture alloc] initWithDisplay:(CGDirectDisplayID)numberOf(env, argv[0], "displayId")
+                                        hidden:numbersOf(env, argv[0], "hiddenWindowIds")
+                                         scale:scale
+                                           fps:fps];
   napi_value name;
   napi_create_string_utf8(env, "kadr-window-capture", NAPI_AUTO_LENGTH, &name);
   napi_threadsafe_function frames = nullptr, ends = nullptr;
@@ -407,6 +482,12 @@ static napi_value start(napi_env env, napi_callback_info info) {
   }
   napi_unref_threadsafe_function(env, frames);
   napi_unref_threadsafe_function(env, ends);
+  napi_value stopWhenAsleep;
+  bool sleep = false;
+  if (napi_get_named_property(env, argv[0], "stopWhenAsleep", &stopWhenAsleep) == napi_ok) {
+    napi_get_value_bool(env, stopWhenAsleep, &sleep);
+  }
+  capture.stopWhenAsleep = sleep;
   capture.frames = frames;
   capture.ends = ends;
   [capture start];
@@ -418,9 +499,21 @@ static napi_value start(napi_env env, napi_callback_info info) {
   return stop;
 }
 
+static napi_value displayAsleep(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1], asleep;
+  uint32_t display = 0;
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  napi_get_value_uint32(env, argv[0], &display);
+  napi_get_boolean(env, CGDisplayIsAsleep(display), &asleep);
+  return asleep;
+}
+
 NAPI_MODULE_INIT() {
   napi_value fn;
   napi_create_function(env, "start", NAPI_AUTO_LENGTH, start, nullptr, &fn);
   napi_set_named_property(env, exports, "start", fn);
+  napi_create_function(env, "displayAsleep", NAPI_AUTO_LENGTH, displayAsleep, nullptr, &fn);
+  napi_set_named_property(env, exports, "displayAsleep", fn);
   return exports;
 }

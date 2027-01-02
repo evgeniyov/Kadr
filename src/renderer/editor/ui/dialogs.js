@@ -1,6 +1,7 @@
 // OCR result popover and the image resize dialog.
 import { el, t, kadr, toast, languageName } from '../../../shared/ui.js';
 import { iconNode } from '../icons.js';
+import { describePacks, downloadPacks, percent } from '../language-packs.js';
 import { openPopover, openDialog } from './popover.js';
 
 async function copyText(text) {
@@ -62,7 +63,7 @@ export function showOcrResult(anchor, res) {
   return ref;
 }
 
-// Translate the recognised text into the popover (macOS: on-device, offline).
+// Translate the recognised text into the popover (on this computer, offline).
 async function runTranslation(text, box, btn) {
   box.classList.remove('hidden');
   box.replaceChildren(el('div.faint', t('editor.ocr.translating')));
@@ -75,28 +76,20 @@ async function runTranslation(text, box, btn) {
   }
   btn.disabled = false;
   if (res.error === 'not-installed') {
-    box.replaceChildren(
-      el('div.faint', t('editor.ocr.needLanguages')),
-      el(
-        'div.pop-row.end',
-        el(
-          'button.btn.primary',
-          {
-            onclick: async (e) => {
-              const button = e.currentTarget;
-              button.disabled = true;
-              try {
-                if (await kadr.invoke('native:prepare-translation', { from: res.from, to: res.to })) await runTranslation(text, box, btn);
-              } catch (error) {
-                console.warn('translation language setup failed', error);
-                toast(t('editor.ocr.setupFailed'), 4000);
-              } finally { button.disabled = false; }
-            },
-          },
-          t('editor.ocr.downloadLanguages'),
-        ),
-      ),
-    );
+    const status = el('div.faint', t('translate.needPacks', { packs: describePacks(res.missing) }));
+    const download = async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        if (await downloadPacks(res.missing, (p) => { button.textContent = percent(p); })) return await runTranslation(text, box, btn);
+      } catch (error) {
+        console.warn('language pack download failed', error);
+        toast(t('editor.ocr.setupFailed'), 4000);
+      }
+      button.textContent = t('translate.download');
+      button.disabled = false;
+    };
+    box.replaceChildren(status, el('div.faint', t('translate.packsDetail')), el('div.pop-row.end', el('button.btn.primary', { onclick: download }, t('translate.download'))));
     return;
   }
   if (res.error) {

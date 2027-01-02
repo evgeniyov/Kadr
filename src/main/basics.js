@@ -132,7 +132,6 @@ function register() {
   handle('win:set-min-size', (e, { width, height }) => winOf(e)?.setMinimumSize(Math.round(width), Math.round(height)));
   handle('win:center', (e) => winOf(e)?.center());
   handle('win:set-title', (e, title) => winOf(e)?.setTitle(String(title)));
-  handle('win:set-ignore-mouse', (e, ignore, forward = true) => winOf(e)?.setIgnoreMouseEvents(!!ignore, { forward }));
   handle('win:set-opacity', (e, v) => winOf(e)?.setOpacity(Math.max(0.05, Math.min(1, v))));
   handle('win:set-always-on-top', (e, v, level = 'floating') => winOf(e)?.setAlwaysOnTop(!!v, level));
   handle('win:set-resizable', (e, v) => winOf(e)?.setResizable(!!v));

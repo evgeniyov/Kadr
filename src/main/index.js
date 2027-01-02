@@ -271,7 +271,14 @@ app.on('before-quit', (event) => {
   });
 });
 
-app.on('will-quit', () => {
+app.on('will-quit', (event) => {
+  // Closing the video editors sent recordings to the Trash.
+  const discards = ctx.modules.recording?.pendingDiscards?.();
+  if (discards) {
+    event.preventDefault();
+    discards.finally(() => app.quit());
+    return;
+  }
   try {
     require('electron').globalShortcut.unregisterAll();
     ctx.modules.native?.shutdown?.();

@@ -264,3 +264,213 @@ test('an incompatible audio codec alone copies the video bit for bit and stays i
   assert(Math.abs(exact.info.durationMs - 4000) < 60, `duration ${exact.info.durationMs}`);
   checkTimeline(shownSeconds(exact.output), [{ start: 2.5, end: 6.5 }], { what: 'exact' });
 });
+
+test('click camera: shared zoom with pans, edges, bursts and long paths', () => {
+  const { cameraPath, cameraParts, viewRect } = require('../src/renderer/recorder/shared/click-zoom.mjs');
+  const full = { x: 0, y: 0, span: 1 };
+  const click = (time, x = 0.5, y = 0.5) => ({ time, x, y });
+  const camera = cameraPath([click(1, 0.6), click(2.5, 0.9, 0.2), click(9, 0.4)], 2);
+  const at = (time) => viewRect(camera, time);
+  for (const time of [0, 0.4, 4.5, 8.3, 11]) assert.deepEqual(at(time), full);
+  assert.deepEqual(at(1), { x: 0.35, y: 0.25, span: 0.5 });
+  const pan = at(2.2);
+  assert(Math.abs(pan.x - 0.425) < 1e-9 && Math.abs(pan.y - 0.125) < 1e-9 && pan.span === 0.5);
+  assert.deepEqual(at(2.5), { x: 0.5, y: 0, span: 0.5 });
+  assert.equal(at(9).span, 0.5);
+
+  // Ten clicks in a second on two far sides, the first one at the very start.
+  const burst = cameraPath(Array.from({ length: 10 }, (_, i) => click(i / 10, i % 2 ? 0.8 : 0.3)), 2);
+  assert(burst.every((s, i) => s.end > s.start && (!i || s.start >= burst[i - 1].end)));
+  assert(burst.every((s) => JSON.stringify(s.from) === JSON.stringify(s.to) || s.end - s.start > 0.349), 'no sudden moves');
+  assert(Math.abs(viewRect(burst, 1.3).x - 0.5) < 1e-9, 'it ends at the last click');
+
+  const long = cameraPath(Array.from({ length: 1000 }, (_, i) => click(i * 4 + 1, 0.3)), 2);
+  const parts = cameraParts(long, 4);
+  assert(parts.length > 1 && parts.length <= 4);
+  assert(parts.every((p) => p[0].from.span === 1 && p.at(-1).to.span === 1));
+  assert.deepEqual(parts.flat(), long);
+});
+
+// An opaque white image stands in for glyphs. The cue schedule and FFmpeg are real.
+const captionBlock = ({ width, height, path: file, text }) => run([
+  '-f', 'lavfi', '-i', `color=white@${text ? 1 : 0}:s=${width}x${height},format=rgba`,
+  '-frames:v', '1', '-update', '1', file,
+]);
+
+test('subtitles follow snapped cuts and 2x speed in both SRT and burned frames', async () => {
+  const { renderOverlay, saveSidecar } = require('../src/main/recording/subtitles');
+  const src = await probe(clip);
+  const spec = sanitizeSpec({
+    format: 'mp4', trim: { start: 0.5, end: 7 }, cuts: [{ start: 2, end: 4 }], speed: 2,
+    crop: { x: 8, y: 4, width: 144, height: 80 }, size: { width: 96, height: 54 },
+    burnSubtitles: true, subtitles: [
+      { start: 0, end: 1, text: 'Start' },
+      { start: 2.2, end: 3.8, text: 'Removed' },
+      { start: 4.5, end: 5.5, text: 'Вторая строка' },
+    ],
+  });
+  const cues = plan.subtitleTimeline(src, spec);
+  const output = path.join(dir, 'subtitled.mp4');
+  const imageDir = fs.mkdtempSync(path.join(dir, 'subtitles-'));
+  const signal = new AbortController().signal;
+  const subtitleInput = await renderOverlay(imageDir, src, spec, cues, signal, captionBlock);
+  const result = plan.buildExportArgs(src, spec, clip, output, { subtitleInput });
+  for (const pass of result.passes) run(pass);
+  const srt = await saveSidecar(output, cues);
+  assert.equal(fs.readFileSync(srt, 'utf8'), [
+    '1\n00:00:00,000 --> 00:00:00,250\nStart\n\n',
+    '2\n00:00:01,000 --> 00:00:01,500\nВторая строка\n\n',
+  ].join(''));
+  const info = await probe(output);
+  assert.equal(info.width, 96);
+  assert.equal(info.height, 54);
+  assert.equal(info.audioTracks.length, 3);
+
+  const luma = run(['-i', output, '-vf', 'fps=30,crop=8:8:40:42,scale=1:1:flags=area,format=gray', '-f', 'rawvideo', 'pipe:1']);
+  const burned = Array.from(luma).reduce((frames, value, frame) => value > 220 ? [...frames, frame] : frames, []);
+  const expected = Array.from(luma).flatMap((_, frame) => frame < 8 || (frame >= 30 && frame < 45) ? [frame] : []);
+  assert.deepEqual(burned, expected);
+  assert.equal(heardSeconds(output).at(1.2), 4, 'the second cue plays over the correct source audio');
+  assert.match(await saveSidecar(output, cues), /subtitled \(2\)\.srt$/);
+  for (const format of ['gif', 'webm']) {
+    const single = { ...spec, format, cuts: [] };
+    const captions = plan.subtitleTimeline(src, single);
+    const input = await renderOverlay(imageDir, src, single, captions, signal, captionBlock);
+    const file = path.join(dir, `subtitled.${format}`);
+    const args = plan.buildExportArgs(src, single, clip, file, { subtitleInput: input, palette: path.join(dir, 'subtitle-palette.png') });
+    for (const pass of args.passes) run(pass);
+    const output = await probe(file);
+    assert.equal(output.width, 96);
+    assert.equal(output.height, 54);
+    const sample = (time) => run(['-ss', String(time), '-i', file, '-vf', 'crop=8:8:40:42,scale=1:1,format=gray',
+      '-frames:v', '1', '-f', 'rawvideo', 'pipe:1'])[0];
+    assert(sample(0.1) > 220, `${format}: first cue is visible`);
+    assert(sample(0.5) < 140, `${format}: clear between cues`);
+  }
+});
+
+test('burned subtitles appear on time over a still screen recorded at a variable rate', async () => {
+  const { renderOverlay } = require('../src/main/recording/subtitles');
+  const input = path.join(dir, 'still-captions.mp4');
+  // One frame every three seconds: captions begin and end between two source frames.
+  run(['-i', clip, '-map', '0:v', '-map', '0:a:0', '-vf', "select='not(mod(n,90))'", '-fps_mode', 'vfr', '-c:v', 'libx264', '-c:a', 'copy', input]);
+  const src = await probe(input);
+  for (const [name, edit] of Object.entries({ whole: {}, trimmed: { trim: { start: 0.7, end: 9 } }, fast: { speed: 2 }, cut: { cuts: CUTS, speed: 2 } })) {
+    const spec = sanitizeSpec({ format: 'mp4', burnSubtitles: true, subtitles: [{ start: 1, end: 1.4, text: 'One' }, { start: 4, end: 5, text: 'Two' }], ...edit });
+    const cues = plan.subtitleTimeline(src, spec);
+    const imageDir = fs.mkdtempSync(path.join(dir, 'still-'));
+    const subtitleInput = await renderOverlay(imageDir, src, spec, cues, new AbortController().signal, captionBlock);
+    const output = path.join(dir, `still-${name}.mp4`);
+    for (const pass of plan.buildExportArgs(src, spec, input, output, { subtitleInput }).passes) run(pass);
+    const luma = run(['-i', output, '-vf', 'fps=100,crop=8:8:76:78,scale=1:1:flags=area,format=gray', '-f', 'rawvideo', 'pipe:1']);
+    const shown = Array.from(luma).flatMap((value, i) => (value > 220 ? [i * 10] : []));
+    for (const cue of cues) {
+      const inside = shown.filter((ms) => ms > cue.startMs - 100 && ms < cue.endMs + 100);
+      assert(inside.length && Math.abs(inside[0] - cue.startMs) <= 45 && Math.abs(inside.at(-1) - cue.endMs) <= 45, `${name}: ${cue.startMs}-${cue.endMs} shown ${inside[0]}-${inside.at(-1)}`);
+    }
+    assert(shown.every((ms) => cues.some((cue) => ms > cue.startMs - 50 && ms < cue.endMs + 50)), `${name}: nothing outside the cues`);
+  }
+});
+
+test('subtitle mapping forces precise video timing even with a trim-only SRT', () => {
+  const src = { durationMs: 4000, width: 160, height: 90, video: 'h264', audio: 'aac' };
+  const spec = sanitizeSpec({
+    format: 'mp4', trim: { start: 0.15, end: 3.2 },
+    subtitles: [{ start: 1.25, end: 1.75, text: 'Hello' }],
+  });
+  assert.equal(plan.exportMode(src, spec), 'encode');
+  assert.deepEqual(plan.subtitleTimeline(src, spec), [{ startMs: 1100, endMs: 1600, text: 'Hello' }]);
+});
+
+test('recognised words become readable lines: pauses divide them, a long phrase breaks at its longest pause', () => {
+  const { groupWords } = require('../src/renderer/recorder/shared/subtitles.mjs');
+  const lines = (words, duration = 60) => groupWords(words, duration).map(({ start, end, text }) => [start, end, text]);
+  assert.deepEqual(lines([
+    { start: 0.1, end: 0.3, text: ' The' }, { start: 0.3, end: 0.9, text: ' window.' },
+    { start: 1, end: 1.7, text: 'Закройте ' }, { start: 1.7, end: 2, text: 'окно' },
+  ], 1.9), [[0.1, 1, 'The window.'], [1, 1.9, 'Закройте окно']]);
+  // Times measured on synthetic Russian speech, where the recogniser gives no punctuation.
+  assert.deepEqual(lines([
+    [0.96, 1.44, 'Добрый'], [1.44, 1.92, 'день'], [1.92, 2.52, 'сегодня'], [2.52, 2.64, 'я'], [2.64, 3.18, 'покажу'],
+    [3.33, 3.6, 'как'], [3.6, 4.17, 'записать'], [4.17, 4.68, 'экран'], [5.19, 5.82, 'сначала'], [5.82, 6.3, 'откройте'], [6.3, 6.6, 'меню'],
+  ].map(([start, end, text]) => ({ start, end, text }))), [
+    [0.96, 4.68, 'Добрый день сегодня я покажу как записать экран'], [5.19, 6.6, 'сначала откройте меню'],
+  ]);
+  const steady = Array.from({ length: 14 }, (_, i) => ({ start: i * 0.5 + (i > 7 ? 0.2 : 0), end: i * 0.5 + 0.5 + (i > 7 ? 0.2 : 0), text: `w${i}` }));
+  assert.deepEqual(lines(steady).map(([, , text]) => text), ['w0 w1 w2 w3 w4 w5 w6 w7', 'w8 w9 w10 w11 w12 w13']);
+  assert.deepEqual(lines([{ start: 2, end: 2.2, text: 'Да' }]), [[2, 3, 'Да']], 'a short word stays long enough to read');
+});
+
+test('a cut inside a line drops only the words it removed and keeps one line', () => {
+  const src = { durationMs: 10000, width: 160, height: 90, tbr: 30, video: 'h264', audio: 'aac' };
+  const words = [[1, 1.5, 'Open'], [1.5, 2, 'um'], [2, 2.5, 'the'], [2.5, 3, 'menu']].map(([start, end, text]) => ({ start, end, text }));
+  const line = { start: 1, end: 3, text: 'Open um the menu', words };
+  const at = (cuts, cue = line) => plan.subtitleTimeline(src, sanitizeSpec({ format: 'mp4', speed: 2, cuts, subtitles: [cue] }));
+  assert.deepEqual(at([]), [{ startMs: 500, endMs: 1500, text: 'Open um the menu' }]);
+  assert.deepEqual(at([{ start: 1.5, end: 2 }]), [{ startMs: 500, endMs: 1250, text: 'Open the menu' }]);
+  assert.deepEqual(at([{ start: 0, end: 2 }]), [{ startMs: 0, endMs: 500, text: 'the menu' }]);
+  assert.deepEqual(at([{ start: 1.1, end: 3 }]), [], 'a tail without a whole word says nothing');
+  assert.deepEqual(at([{ start: 1.5, end: 2 }], { start: 1, end: 3, text: 'Corrected line' }), [{ startMs: 500, endMs: 1250, text: 'Corrected line' }]);
+});
+
+test('speech comes from the microphone, or from the mix when the microphone is silent', async () => {
+  const { generate } = require('../src/main/recording/subtitles');
+  const src = await probe(clip);
+  const signal = new AbortController().signal;
+  const pitch = (file) => {
+    const pcm = run(['-ss', '0.2', '-t', '0.5', '-i', file, '-f', 's16le', 'pipe:1']);
+    let crossings = 0;
+    for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) < 0 && pcm.readInt16LE(i) >= 0) crossings++;
+    return crossings * 2;
+  };
+  const listen = async (audioTrack, speaks) => {
+    const heard = [];
+    const cues = await generate(clip, src, fs.mkdtempSync(path.join(dir, 'speech-')), { language: 'en', audioTrack }, {
+      signal, onProgress() {},
+      transcribe: async (args) => {
+        heard.push(Math.round((pitch(args.path) - tone(0)) / 80));
+        return heard.at(-1) === speaks ? [{ start: 1, end: 2.5, text: 'Hello' }] : [];
+      },
+    });
+    return { heard, text: cues.map((cue) => cue.text).join() };
+  };
+  assert.deepEqual(await listen(0, 1), { heard: [1], text: 'Hello' });
+  assert.deepEqual(await listen(0, 0), { heard: [1, 0], text: 'Hello' });
+  assert.deepEqual(await listen(2, 1), { heard: [2], text: '' });
+});
+
+test('exporting again replaces the subtitles this editor wrote and never a file of the user', async () => {
+  const { saveSidecar } = require('../src/main/recording/subtitles');
+  const folder = fs.mkdtempSync(path.join(dir, 'sidecar-'));
+  const srt = (name) => fs.readFileSync(path.join(folder, name), 'utf8');
+  const own = new Set();
+  const save = (name, text) => saveSidecar(path.join(folder, name), [{ startMs: 0, endMs: 10, text }], own);
+  await save('a.mp4', 'first, longer');
+  await save('a.mp4', 'second');
+  assert.equal(srt('a.srt'), '1\n00:00:00,000 --> 00:00:00,010\nsecond\n\n');
+  fs.writeFileSync(path.join(folder, 'b.srt'), 'mine');
+  assert.equal(path.basename(await save('b.mp4', 'x')), 'b (2).srt');
+  assert.equal(srt('b.srt'), 'mine');
+});
+
+test('zooming to clicks leaves the captions at their size, place and time', async () => {
+  const { renderOverlay } = require('../src/main/recording/subtitles');
+  const input = path.join(dir, 'zoom-captions.mp4');
+  run(['-f', 'lavfi', '-i', 'color=gray:s=160x90:r=10:d=8', '-c:v', 'libx264', input]);
+  const src = { ...await probe(input), clicks: [{ time: 2, x: 0.5, y: 0.9 }] };
+  for (const [name, edit] of Object.entries({ whole: {}, cut: { cuts: [{ start: 4, end: 5 }] }, gif: { format: 'gif' } })) {
+    const spec = sanitizeSpec({ format: 'mp4', clickZoom: { strength: 2, clicks: [0] }, burnSubtitles: true, subtitles: [{ start: 1.8, end: 3, text: 'One' }], ...edit });
+    const imageDir = fs.mkdtempSync(path.join(dir, 'zoomed-'));
+    const subtitleInput = await renderOverlay(imageDir, src, spec, plan.subtitleTimeline(src, spec), new AbortController().signal, captionBlock);
+    const output = path.join(dir, `zoomed-${name}.${spec.format}`);
+    for (const pass of plan.buildExportArgs(src, spec, input, output, { subtitleInput, palette: path.join(dir, 'zoomed-palette.png') }).passes) run(pass);
+    // GIF rounds frame times to 0.01 s, so its stated rate says little.
+    if (name !== 'gif') assert.equal(Math.round((await probe(output)).fps), 30, `${name}: the camera keeps its smooth rate`);
+    // Rows 0-59 show the picture and rows 64-89 the caption, at any zoom.
+    const [picture, caption] = ['160:58:0:0', '160:24:0:65'].map((area) => Array.from(
+      run(['-i', output, '-vf', `fps=30,crop=${area},scale=1:1:flags=area,format=gray`, '-f', 'rawvideo', 'pipe:1'])));
+    const shown = caption.flatMap((value, i) => (value > 220 ? [i / 30] : []));
+    assert(Math.abs(shown[0] - 1.8) < 0.08 && Math.abs(shown.at(-1) - 3) < 0.08, `${name}: shown ${shown[0]}-${shown.at(-1)}`);
+    assert(picture.every((value) => value < 160), `${name}: nothing spills into the picture`);
+  }
+});

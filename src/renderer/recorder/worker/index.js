@@ -2,7 +2,7 @@
 // crops/normalises frames, mixes audio with WebAudio and streams MediaRecorder
 // chunks to the main process. Driven by 'recorder:cmd' messages from main.
 import { initPage, kadr } from '../../../shared/ui.js';
-import { canBlend, clickPoint, clickRings, copyWithRings, drawRing, fitRect } from '../shared/clicks.mjs';
+import { canBlend, clickClock, clickPoint, clickRings, copyWithRings, drawRing, fitRect, recordedClick } from '../shared/clicks.mjs';
 import { audioBitrate, even, extForMime, h264Level, mimeCandidates, recordingSize, videoBitrate } from '../shared/encoding.mjs';
 
 const { params: P } = await initPage();
@@ -21,6 +21,7 @@ let bytes = 0;
 let writeFailed = false;
 let stopping = false;
 let endedReported = false;
+const clock = clickClock();
 
 const report = (type, data = {}) => kadr.invoke('recorder:worker-event', { type, sessionId: P.sessionId, ...data }).catch(() => {});
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,9 +52,9 @@ async function desktopTrack() {
   return stream.getVideoTracks()[0];
 }
 
-// macOS: main captures the window itself (main/recording/window-capture.js). No picture comes
-// from a window that is minimized or on another desktop; Chromium can record those.
-async function windowTrack() {
+// macOS: main captures the window or the display itself (main/recording/window-capture.js). No
+// picture comes from a window that is minimized or on another desktop; Chromium can record those.
+async function ownTrack() {
   const gen = new MediaStreamTrackGenerator({ kind: 'video' });
   const writer = gen.writable.getWriter();
   const first = new Promise((resolve) => {
@@ -64,7 +65,7 @@ async function windowTrack() {
   });
   report('window-capture', { on: true });
   if (await Promise.race([first, delay(3000)])) return gen;
-  console.warn('[worker] no frames from the window capture, using Chromium');
+  console.warn('[worker] no frames from the native capture, using Chromium');
   report('window-capture', { on: false });
   gen.stop();
   return desktopTrack();
@@ -93,7 +94,15 @@ function testTrack() {
     g.fillRect((Math.sin(t * 1.7) * 0.5 + 0.5) * (w - s), (Math.cos(t * 1.1) * 0.5 + 0.5) * (h - s), s, s);
     g.fillStyle = '#000';
     g.font = `bold ${Math.round(h / 14)}px sans-serif`;
-    g.fillText(`#${n++}  ${t.toFixed(2)}s`, w * 0.03, h * 0.09);
+    g.fillText(`#${n}  ${t.toFixed(2)}s`, w * 0.03, h * 0.09);
+    if (P.replay) {
+      // Loss-tolerant binary frame counter for the synthetic replay check.
+      for (let bit = 0; bit < 16; bit++) {
+        g.fillStyle = n & (1 << bit) ? '#fff' : '#000';
+        g.fillRect(bit * 12, 0, 12, 12);
+      }
+    }
+    n++;
     const frame = new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) });
     writer.write(frame).catch(() => frame.close());
   };
@@ -167,7 +176,10 @@ function frameTransform() {
     return new VideoFrame(canvas, { timestamp });
   };
   // A window can move and resize, so its click brings the bounds along.
-  transform.place = (click) => geometry && clickPoint(click, { ...geometry, area: P.mode === 'window' ? click.window : P.display });
+  transform.place = (click) => {
+    const point = geometry && clickPoint(click, { ...geometry, area: P.mode === 'window' ? click.window : P.display });
+    return point && { point, output };
+  };
   return transform;
 }
 
@@ -233,8 +245,10 @@ function framePipeline(source) {
     track: generator,
     first,
     click(click) {
-      const point = rings && recorder?.state === 'recording' && transform.place(click);
-      if (point) rings.add(point);
+      const placed = recorder?.state === 'recording' && transform.place(click);
+      if (!placed) return;
+      rings?.add(placed.point);
+      report('click', { click: recordedClick(clock.time(), placed.point, placed.output) });
     },
     stop() {
       closed = true;
@@ -382,7 +396,7 @@ function chooseMime(w, h, audio) {
 async function prepare() {
   let source;
   try {
-    source = P.test ? testTrack() : await (P.windowCapture ? windowTrack() : desktopTrack());
+    source = P.test ? testTrack() : await (P.ownCapture ? ownTrack() : desktopTrack());
   } catch (e) {
     throw new StageError(e.name === 'NotAllowedError' ? 'screen-permission' : 'capture', e);
   }
@@ -464,6 +478,7 @@ function enqueueStem(name, blob) {
 function start() {
   if (!recorder || recorder.state !== 'inactive') return;
   recorder.start(1000);
+  clock.resume();
   for (const r of stemRecorders) r.start(1000);
   if (micMeter) levelTimer = setInterval(() => report('level', { level: micMeter() }), 125);
 }
@@ -510,16 +525,18 @@ function teardown() {
   mixer?.close();
 }
 
-kadr.on('recorder:cmd', ({ cmd, muted, click }) => {
+if (!P.replay) kadr.on('recorder:cmd', ({ cmd, muted, click }) => {
   try {
     if (cmd === 'start') start();
     else if (cmd === 'pause' && recorder?.state === 'recording') {
       recorder.pause();
+      clock.pause();
       clearInterval(levelTimer);
       stemRecorders.forEach((r) => r.state === 'recording' && r.pause());
       report('paused');
     } else if (cmd === 'resume' && recorder?.state === 'paused') {
       recorder.resume();
+      clock.resume();
       stemRecorders.forEach((r) => r.state === 'paused' && r.resume());
       if (micMeter) levelTimer = setInterval(() => report('level', { level: micMeter() }), 125);
       report('resumed');
@@ -534,9 +551,14 @@ kadr.on('recorder:cmd', ({ cmd, muted, click }) => {
 window.addEventListener('beforeunload', teardown);
 
 try {
-  await prepare();
+  if (P.replay) {
+    const { startReplay } = await import('./replay.js');
+    startReplay(P, testTrack);
+  } else {
+    await prepare();
+  }
 } catch (e) {
   console.error('[worker] prepare failed', e.code, e.message);
   teardown();
-  report('error', { code: e.code || 'capture', message: e.message });
+  report(P.replay ? 'replay-error' : 'error', { code: e.code || 'capture', message: e.message });
 }

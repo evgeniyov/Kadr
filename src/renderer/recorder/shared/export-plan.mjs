@@ -1,9 +1,13 @@
 // Video export planning, shared by the editor UI (to show what will happen) and the
 // main process (which runs ffmpeg). Pure functions, no I/O.
 //
-// src:  { durationMs, width, height, fps, tbr, video, audio }   (from ffmpeg probe)
+import { cameraParts, cameraPath, clicksInCrop, viewExpression } from './click-zoom.mjs';
+import { joinWords } from './subtitles.mjs';
+
+// src:  { durationMs, width, height, fps, tbr, video, audio, clicks }   (from ffmpeg probe)
 // spec: { format, trim:{start,end}|null (s), cuts:[{start,end}] removed parts (s), crop:{x,y,width,height}|null (source px),
-//         size:{width,height}|null (output px), fps:null|number, quality, mute, speed, precise }
+//         size:{width,height}|null (output px), fps:null|number, quality, mute, speed, precise,
+//         clickZoom:{strength,clicks:[index in src.clicks]}|null }
 
 export const FORMATS = {
   mp4: { ext: 'mp4', kind: 'video', label: 'MP4', v: 'h264', a: 'aac', copyV: ['h264'], copyA: ['aac'], faststart: true },
@@ -86,10 +90,56 @@ export function outputDuration(src, spec) {
   return rangesDuration(keptRanges(src, spec)) / (spec.speed || 1);
 }
 
+// SubRip and the PNG overlay both use these millisecond timecodes. A line that lost some of
+// its words to a cut keeps the rest, and stays one line when the cut is inside it.
+export function subtitleTimeline(src, spec) {
+  if (!spec.subtitles?.length || FORMATS[spec.format].kind === 'audio') return [];
+  const ranges = keptRanges(src, spec);
+  const origin = ranges[0].start;
+  const speed = spec.speed || 1;
+  const rate = ranges.length > 1 ? joinRate(src).value : null;
+  let elapsed = 0;
+  let first = 0;
+  const result = [];
+  let last = null;
+  for (const range of ranges) {
+    const from = rate ? origin + Math.round((range.start - origin) * rate) / rate : range.start;
+    const to = rate ? origin + Math.round((range.end - origin) * rate) / rate : range.end;
+    while (first < spec.subtitles.length && spec.subtitles[first].end <= from) first++;
+    for (let i = first; i < spec.subtitles.length && spec.subtitles[i].start < to; i++) {
+      const cue = spec.subtitles[i];
+      const start = Math.max(cue.start, from);
+      const end = Math.min(cue.end, to);
+      if (end <= start) continue;
+      const startMs = Math.round((elapsed + start - from) * 1000 / speed);
+      const endMs = Math.round((elapsed + end - from) * 1000 / speed);
+      const words = cue.words?.filter((word) => {
+        const middle = (word.start + word.end) / 2;
+        return middle >= from && middle < to;
+      });
+      if (endMs <= startMs || words?.length === 0) continue;
+      if (last?.cue === cue) {
+        last.endMs = endMs;
+        if (words) last.words.push(...words);
+      } else {
+        last = { cue, startMs, endMs, words };
+        result.push(last);
+      }
+    }
+    elapsed += to - from;
+  }
+  // An overlap edited by the user ends the previous caption at the new start.
+  return result.map(({ cue, startMs, endMs, words }, i) => ({
+    startMs,
+    endMs: Math.min(endMs, result[i + 1]?.startMs ?? Infinity),
+    text: words && words.length < cue.words.length ? joinWords(words) : cue.text,
+  })).filter((cue) => cue.endMs > cue.startMs);
+}
+
 function needsVideoFilters(src, spec) {
   const natural = presetSize(baseSize(src, spec), 'original');
   const size = outputSize(src, spec);
-  return !!spec.crop || size.width !== natural.width || size.height !== natural.height || (spec.speed || 1) !== 1 || !!spec.fps;
+  return clickZoomOn(src, spec) || !!spec.crop || size.width !== natural.width || size.height !== natural.height || (spec.speed || 1) !== 1 || !!spec.fps;
 }
 
 function selectedAudioTracks(src, spec) {
@@ -127,6 +177,8 @@ export function canStreamCopy(src, spec) {
 // 'copy' (every stream), 'copyVideo' (only the audio is encoded) or 'encode'.
 // `fast` answers for the export without the precise option.
 export function exportMode(src, spec, fast = false) {
+  if (FORMATS[spec.format].kind !== 'audio' && spec.subtitles?.length
+    && (spec.burnSubtitles || trimRange(src, spec).trimmed || hasCuts(src, spec))) return 'encode';
   if (!fast && spec.precise && trimRange(src, spec).trimmed) return 'encode';
   if (canStreamCopy(src, spec)) return 'copy';
   return canCopyVideo(src, spec) ? 'copyVideo' : 'encode';
@@ -134,10 +186,19 @@ export function exportMode(src, spec, fast = false) {
 
 export const willStreamCopy = (src, spec) => exportMode(src, spec) === 'copy';
 
-function videoFilterChain(src, spec) {
+// Whether the export would have the same content as the file it is made from.
+export function isUntouched(src, spec, file) {
+  const { start, end } = trimRange(src, spec);
+  return file.toLowerCase().endsWith(`.${FORMATS[spec.format].ext}`) && willStreamCopy(src, spec)
+    && start <= 0.001 && end >= (src.durationMs || 0) / 1000 - 0.001
+    && (!src.audio || (!spec.mute && !spec.audioTrack));
+}
+
+function videoFilterChain(src, spec, zoom) {
   const chain = [];
   const c = spec.crop;
   if (c) chain.push(`crop=${evenDown(c.width)}:${evenDown(c.height)}:${Math.round(c.x)}:${Math.round(c.y)}`);
+  if (zoom) return [...chain, ...zoom];
   const base = c ? { width: evenDown(c.width), height: evenDown(c.height) } : { width: src.width, height: src.height };
   const size = outputSize(src, spec);
   if (size.width === evenDown(base.width) && size.height === evenDown(base.height)) {
@@ -157,6 +218,97 @@ function joinRate(src) {
   if (rate < 24) rate *= Math.ceil(24 / rate); // a coarse grid would move the cuts
   const ntsc = Math.round(rate * 1.001);
   return !Number.isInteger(rate) && Math.abs(rate * 1.001 - ntsc) < 0.01 ? { value: ntsc / 1.001, text: `${ntsc}000/1001` } : { value: rate, text: String(rate) };
+}
+
+// ---- click zoom ----------------------------------------------------------------
+
+const clickZoomOn = (src, spec) => !!spec.clickZoom?.clicks.some((i) => src.clicks?.[i]);
+
+function clickPicture(spec) {
+  const c = spec.crop;
+  return c && { ...c, width: evenDown(c.width), height: evenDown(c.height) };
+}
+
+// Source time → time in the exported video, on the frame grid of joinGraph. A removed
+// moment gives the join that replaced it.
+function outputClock(src, spec, ranges = keptRanges(src, spec)) {
+  const rate = joinRate(src).value;
+  const origin = ranges[0].start;
+  const snap = (time) => (ranges.length > 1 ? Math.round((time - origin) * rate) / rate : time - origin);
+  let length = 0;
+  const parts = ranges.map(({ start, end }) => {
+    const part = { start, end, at: length, length: snap(end) - snap(start) };
+    length += part.length;
+    return part;
+  });
+  return (time) => {
+    const part = parts.find((r) => time < r.end) ?? parts.at(-1);
+    const share = (time - part.start) / (part.end - part.start || 1);
+    return (part.at + Math.max(0, Math.min(1, share)) * part.length) / (spec.speed || 1);
+  };
+}
+
+function clicksInOutput(clicks, src, spec, ranges = keptRanges(src, spec)) {
+  const clock = outputClock(src, spec, ranges);
+  const left = clicks.filter((c) => ranges.some((r) => c.time >= r.start && c.time < r.end));
+  return clicksInCrop(left, src, clickPicture(spec)).map((c) => ({ ...c, time: clock(c.time) }));
+}
+
+// The camera for the preview and the export: viewRect(segments, clock(time in the source)).
+export function clickCamera(src, spec) {
+  if (!clickZoomOn(src, spec)) return null;
+  const chosen = new Set(spec.clickZoom.clicks);
+  const clicks = clicksInOutput(src.clicks.filter((_, i) => chosen.has(i)), src, spec);
+  return { segments: cameraPath(clicks, spec.clickZoom.strength), clock: outputClock(src, spec) };
+}
+
+// Clicks to store in the exported video, on its own clock and picture. A copied video starts
+// at `copyStart`, the keyframe before the trim. A video that is already zoomed keeps none.
+export function exportedClicks(src, spec, copyStart = null) {
+  if (FORMATS[spec.format].kind !== 'video' || !src.clicks?.length || clickZoomOn(src, spec)) return [];
+  const ranges = copyStart == null ? undefined : [{ start: copyStart, end: trimRange(src, spec).end }];
+  return clicksInOutput(src.clicks, src, spec, ranges);
+}
+
+const MAX_CAMERAS = 4; // each keeps a table of 8 bytes per pixel
+
+// `perspective` samples between pixels, so slow moves do not shake as they do with zoompan and
+// crop, which round to whole ones. It reads the expressions again for every frame, so a long
+// path is split over a few filters that are each on for their part only.
+function cameraFilters(segments, fps) {
+  return cameraParts(segments, MAX_CAMERAS).map((part) => {
+    const at = (key) => viewExpression(part, key, 'ld(1)');
+    // Its coordinates are pixel centres: half a pixel of the output is half a span of the input.
+    const edge = (size, key, far) => `st(1,(on-1)/${fps});st(2,${at('span')});${size}*(${at(key)}${far ? '+ld(2)' : ''})+(ld(2)-1)/2`;
+    const [x0, x1, y0, y1] = [edge('W', 'x'), edge('W', 'x', true), edge('H', 'y'), edge('H', 'y', true)];
+    const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y], i) => `x${i}='${x}':y${i}='${y}'`).join(':');
+    const on = `gte(t,${num(part[0].start, 6)})*lte(t,${num(part.at(-1).end, 6)})`;
+    return `perspective=${corners}:eval=frame:interpolation=cubic:enable='${on}'`;
+  });
+}
+
+// Replaces the scale, speed and frame rate filters of videoFilterChain.
+function clickZoomChain(src, spec) {
+  const camera = clickCamera(src, spec);
+  if (!camera?.segments.length) return null;
+  const speed = spec.speed || 1;
+  const picture = clickPicture(spec) || src;
+  const { width, height } = outputSize(src, spec);
+  const fps = spec.fps || Math.min(60, Math.max(30, Math.round(joinRate(src).value)));
+  // A larger source keeps the detail that the zoom can show.
+  const detail = Math.max(1, Math.min(spec.clickZoom.strength, Math.max(picture.width / width, picture.height / height)));
+  const work = { width: even(width * detail), height: even(height * detail) };
+  const scale = (from, to) => (from.width === to.width && from.height === to.height ? [] : [`scale=${to.width}:${to.height}:flags=lanczos`]);
+  return [
+    ...(speed === 1 ? [] : ['settb=AVTB', `setpts=PTS/${speed}`]),
+    // A still screen has no frames to move over, so repeat the last one up to the end.
+    `fps=${fps}:start_time=0`, 'tpad=stop=-1:stop_mode=clone', `trim=duration=${num(outputDuration(src, spec), 6)}`,
+    ...scale(picture, work),
+    `format=${spec.format === 'gif' ? 'yuv444p' : 'yuv420p'}`,
+    ...cameraFilters(camera.segments, fps),
+    ...scale(work, { width, height }),
+    'setsar=1',
+  ];
 }
 
 const JOIN_FADE = 0.005; // s, hides the click where the waveform jumps
@@ -193,11 +345,20 @@ function joinGraph(src, ranges, origin, video, tracks) {
   return graph;
 }
 
+// All picture edits (including zoom) belong upstream of this overlay. It draws only when the
+// picture has a frame, and a still screen may have none for seconds, so the rate is made
+// constant first. The zoom has already done that at its own rate.
+function subtitleOverlay(src, spec, input, label) {
+  const constant = spec.fps || FORMATS[spec.format].kind === 'gif' || clickCamera(src, spec)?.segments.length;
+  const steady = constant ? 'null' : `fps=${joinRate(src).text}:start_time=0`;
+  return `[${input}]${steady}[steady];[steady][1:v:0]overlay=x=0:y=H-h:eof_action=pass:format=auto[${label}]`;
+}
+
 /**
  * ffmpeg invocations for an export → { passes: [args[]], durationSec, copy }.
  * GIF needs two passes (palettegen → paletteuse) and a temp palette path.
  */
-export function buildExportArgs(src, spec, input, output, { palette } = {}) {
+export function buildExportArgs(src, spec, input, output, { palette, subtitleInput } = {}) {
   const f = FORMATS[spec.format];
   if (!f) throw new Error(`unknown format ${spec.format}`);
   const ranges = keptRanges(src, spec);
@@ -211,23 +372,44 @@ export function buildExportArgs(src, spec, input, output, { palette } = {}) {
   const copy = mode === 'copy';
   const inArgs = [...(start > 0.001 ? ['-ss', num(start)] : []), ...(trimmed ? ['-t', num(end - start)] : []), '-i', input];
   const durationSec = rangesDuration(ranges) / speed;
+  const subtitleArgs = subtitleInput ? ['-f', 'concat', '-safe', '0', '-i', subtitleInput] : [];
   const audioOn = !!src.audio && !spec.mute;
   const atempo = speed !== 1 ? ['-af', `atempo=${speed}`] : [];
 
   // → args that send the video and `tracks` through the joins and then `chain` / `af`.
   const joinArgs = (chain, tracks, af) => {
     const graph = joinGraph(src, ranges, start, !!chain, tracks);
-    if (chain) graph.push(`[jv]${chain.join(',') || 'null'}[v]`);
+    if (chain) {
+      graph.push(`[jv]${chain.join(',') || 'null'}[${subtitleInput ? 'picture' : 'v'}]`);
+      if (subtitleInput) graph.push(subtitleOverlay(src, spec, 'picture', 'v'));
+    }
     tracks.forEach((_, k) => graph.push(`[ja${k}]${af || 'anull'}[a${k}]`));
     return ['-filter_complex', graph.join(';'), ...(chain ? ['-map', '[v]'] : []), ...tracks.flatMap((_, k) => ['-map', `[a${k}]`])];
   };
 
   if (f.kind === 'gif') {
-    const chain = videoFilterChain(src, { ...spec, fps: spec.fps || 15 }).join(',') || 'null';
+    const gifSpec = { ...spec, fps: spec.fps || 15 };
+    const zoom = clickZoomChain(src, gifSpec);
+    const chain = videoFilterChain(src, gifSpec, zoom).join(',') || 'null';
     const colors = GIF_COLORS[q];
     const dither = q === 'low' || q === 'medium' ? 'bayer:bayer_scale=3' : 'bayer:bayer_scale=5';
-    if (joined) {
-      const graph = `${joinGraph(src, ranges, start, true, []).join(';')};[jv]${chain}`;
+    if (subtitleInput) {
+      const graph = [
+        ...(joined ? joinGraph(src, ranges, start, true, []) : []),
+        `[${joined ? 'jv' : '0:v:0'}]${chain}[picture]`,
+        subtitleOverlay(src, spec, 'picture', 'v'),
+      ].join(';');
+      return {
+        copy: false,
+        durationSec,
+        passes: [
+          [...inArgs, ...subtitleArgs, '-filter_complex', `${graph};[v]palettegen=max_colors=${colors}:stats_mode=diff[p]`, '-map', '[p]', '-frames:v', '1', '-update', '1', palette],
+          [...inArgs, ...subtitleArgs, '-i', palette, '-filter_complex', `${graph};[v][2:v]paletteuse=dither=${dither}:diff_mode=rectangle[g]`, '-map', '[g]', '-loop', '0', output],
+        ],
+      };
+    }
+    if (joined || zoom) {
+      const graph = joined ? `${joinGraph(src, ranges, start, true, []).join(';')};[jv]${chain}` : `[0:v:0]${chain}`;
       return {
         copy: false,
         durationSec,
@@ -274,16 +456,26 @@ export function buildExportArgs(src, spec, input, output, { palette } = {}) {
   } else if (copy) {
     codec = ['-c', 'copy', '-avoid_negative_ts', 'make_zero'];
   } else {
-    const chain = videoFilterChain(src, spec);
+    const zoom = clickZoomChain(src, spec);
+    const chain = videoFilterChain(src, spec, zoom);
     const v =
       f.v === 'vp9'
         ? ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', String(VP9_CRF[q]), '-deadline', 'good', '-cpu-used', '4', '-row-mt', '1', '-pix_fmt', 'yuv420p']
         : ['-c:v', 'libx264', '-preset', X264_PRESET[q], '-crf', String(X264_CRF[q]), '-pix_fmt', 'yuv420p'];
     if (joined) {
       const join = joinArgs(chain, audioOn ? tracks : [], atempo[1]);
-      return { copy, durationSec, passes: [[...inArgs, ...join, ...v, ...a, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
+      return { copy, durationSec, passes: [[...inArgs, ...subtitleArgs, ...join, ...v, ...a, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
     }
-    codec = [...(chain.length ? ['-vf', chain.join(',')] : []), ...v, ...(audioOn ? atempo : []), ...a];
+    if (subtitleInput) {
+      const graph = `[0:v:0]${chain.join(',') || 'null'}[picture];${subtitleOverlay(src, spec, 'picture', 'v')}`;
+      return { copy, durationSec, passes: [[
+        ...inArgs, ...subtitleArgs, '-filter_complex', graph, '-map', '[v]', ...maps.slice(2),
+        ...v, ...(audioOn ? atempo : []), ...a, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output,
+      ]] };
+    }
+    const filters = zoom ? ['-filter_complex', `[0:v:0]${chain.join(',')}[v]`] : chain.length ? ['-vf', chain.join(',')] : [];
+    if (zoom) maps[1] = '[v]';
+    codec = [...filters, ...v, ...(audioOn ? atempo : []), ...a];
   }
   return { copy, durationSec, passes: [[...inArgs, ...audioIn, ...maps, ...codec, ...tags, ...(f.faststart ? ['-movflags', '+faststart'] : []), output]] };
 }

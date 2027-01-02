@@ -853,13 +853,12 @@ async function runOcr(img, { translate = false } = {}) {
 // "Translate text on screen": recognise, translate, copy the translation.
 async function copyTranslation(text) {
   const tr = ctx.modules.translate;
-  const res = tr ? await tr.translateText(text) : { error: 'unsupported' };
+  let res = tr ? await tr.translateText(text) : { error: 'unsupported' };
   if (res.error === 'not-installed') {
-    ctx.notify(ctx.t('notify.translateNeedsLanguages'), ctx.t('notify.translateNeedsLanguagesBody'), {
-      onClick: () => ctx.modules.settingsWindow?.open('capture'),
-    });
-    ctx.modules.settingsWindow?.open('capture');
-  } else if (res.error) {
+    if (!(await tr.offerPacks(res.missing))) return null;
+    res = await tr.translateText(text);
+  }
+  if (res.error) {
     await clip.writeText(text);
     await tr?.openWeb(text, res.to);
   } else {

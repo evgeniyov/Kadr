@@ -223,7 +223,7 @@ export class App extends EventTarget {
     this.tools[id] = tool;
   }
 
-  setTool(id, { force = false } = {}) {
+  setTool(id, { force = false, persist = true } = {}) {
     if (!this.tools[id]) return;
     if (id === this.toolId && !force) return;
     this.textEditor?.commit();
@@ -234,7 +234,7 @@ export class App extends EventTarget {
     this.tool = this.tools[id];
     if (id !== 'select' && this.selected && this.selected.type !== id) this.select(null);
     this.tool.activate?.();
-    if (PERSIST_TOOLS.has(id)) this.persistEditor({ tool: id });
+    if (persist && PERSIST_TOOLS.has(id)) this.persistEditor({ tool: id });
     this.hoverId = null;
     this.emit('tool');
     this.invalidate();
@@ -383,7 +383,7 @@ export class App extends EventTarget {
   // ---- properties -----------------------------------------------------------
   accepts(o, name) {
     const T = typeOf(o);
-    return !!T && T.props.includes(PROP_ACCEPT[name]);
+    return !!T && !(o.opaque && name === 'concealType') && T.props.includes(PROP_ACCEPT[name]);
   }
 
   propValue(name) {
@@ -548,18 +548,21 @@ export class App extends EventTarget {
     const y = Math.floor(r.y);
     const c = makeCanvas(Math.ceil(r.w), Math.ceil(r.h));
     c.getContext('2d').drawImage(this.doc.base, -x, -y);
-    const data = await canvasToBytes(c, 'png');
+    const res = await this.ocrCanvas(c);
+    return { ...(res || {}), rect: { x, y, w: c.width, h: c.height } };
+  }
+
+  async ocrCanvas(canvas, { details = false } = {}) {
+    const data = await canvasToBytes(canvas, 'png');
     let timer;
-    let res;
     try {
-      res = await Promise.race([
-        kadr.invoke('native:ocr', { data }),
+      return await Promise.race([
+        kadr.invoke('native:ocr', { data, details }),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('OCR timed out')), 180000); }),
       ]);
     } finally {
       clearTimeout(timer);
     }
-    return { ...(res || {}), rect: { x, y, w: c.width, h: c.height } };
   }
 
   // "…-text" conceal modes: find text lines inside the area and conceal only those.

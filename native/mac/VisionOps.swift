@@ -32,7 +32,8 @@ func recognizeText(_ args: Args) throws -> [String: Any] {
 
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = fast ? .fast : .accurate
-    request.usesLanguageCorrection = true
+    let details = args.bool("details") ?? false
+    request.usesLanguageCorrection = !details
     var languages: [String] = []
     if let requested = args.strings("languages"), !requested.isEmpty {
         // The fast model only knows Latin-script languages; use the accurate one when a
@@ -48,23 +49,23 @@ func recognizeText(_ args: Args) throws -> [String: Any] {
     // the same, and other scripts (Chinese, Japanese, Arabic, …) are recognised too.
     request.automaticallyDetectsLanguage = args.bool("autoDetect") ?? languages.isEmpty
 
-    let handler = VNImageRequestHandler(cgImage: image, options: [:])
-    try handler.perform([request])
-
-    let lines: [[String: Any]] = (request.results ?? []).compactMap { obs in
-        guard let top = obs.topCandidates(1).first else { return nil }
-        return [
-            "text": top.string,
-            "confidence": rounded(Double(top.confidence), 1000),
-            "box": pixelBox(obs.boundingBox, width: image.width, height: image.height),
-        ]
-    }
+    // Every read gets its own request: a request keeps the results of one image.
+    let settings = request
+    let lines = try TextReader { part in
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = settings.recognitionLevel
+        request.usesLanguageCorrection = settings.usesLanguageCorrection
+        request.recognitionLanguages = settings.recognitionLanguages
+        request.automaticallyDetectsLanguage = settings.automaticallyDetectsLanguage
+        try VNImageRequestHandler(cgImage: part, options: [:]).perform([request])
+        return request.results ?? []
+    }.read(image)
     return [
         "width": image.width,
         "height": image.height,
         "level": request.recognitionLevel == .fast ? "fast" : "accurate",
         "languages": languages,
-        "lines": lines,
+        "lines": lines.map { $0.json(details: details) },
     ]
 }
 

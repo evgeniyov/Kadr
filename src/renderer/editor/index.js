@@ -18,6 +18,8 @@ import { buildStatusBar } from './ui/statusbar.js';
 import { BackdropPanel } from './ui/backdrop.js';
 import { closePopovers, isModalOpen, openMenu } from './ui/popover.js';
 import { showOcrResult, openResizeDialog } from './ui/dialogs.js';
+import { describePacks, downloadPacks, percent } from './language-packs.js';
+import { hidePersonalData } from './hide-personal-data.js';
 import { translateImage } from './translate-image.js';
 import { installTooltips } from './ui/tooltip.js';
 
@@ -179,6 +181,7 @@ function moreItems() {
     { label: t('editor.action.flipH'), icon: 'flipH', onClick: tr({ kind: 'flip', axis: 'h' }) },
     { label: t('editor.action.flipV'), icon: 'flipV', onClick: tr({ kind: 'flip', axis: 'v' }) },
     { label: t('editor.action.removeBg'), icon: 'removeBg', onClick: () => output.removeBackground() },
+    { label: t('editor.action.hidePersonalData'), icon: 'privacy', onClick: runHidePersonalData },
     { label: t('editor.action.translateImage'), icon: 'translate', onClick: runTranslateImage },
     { label: t('editor.sel.all'), icon: 'marqueeRect', shortcut: sc('A'), onClick: () => app.pixelSelection.selectAll() },
     'sep',
@@ -224,10 +227,25 @@ function copy() {
   return output.copy();
 }
 
-// Translation languages are missing: macOS asks to download them, then we try again.
-async function needLanguages(res) {
-  const ok = await kadr.invoke('app:confirm', { message: t('editor.trImg.needLanguages'), detail: t('editor.ocr.needLanguages'), ok: t('editor.ocr.downloadLanguages') });
-  return ok && (await kadr.invoke('native:prepare-translation', { from: res.from, to: res.to }));
+// Language packs are missing: offer to download them, then the translation goes on.
+async function needLanguages({ missing }) {
+  const ok = await kadr.invoke('app:confirm', { message: t('translate.needPacks', { packs: describePacks(missing) }), detail: t('translate.packsDetail'), ok: t('translate.download') });
+  if (!ok) return false;
+  const hide = toast(t('translate.downloading'), 600000);
+  try {
+    let shown = '';
+    return await downloadPacks(missing, (p) => {
+      if (percent(p) === shown) return;
+      shown = percent(p);
+      hide.update(`${t('translate.downloading')} ${shown}`);
+    });
+  } catch (error) {
+    console.warn('language pack download failed', error);
+    toast(t('editor.ocr.setupFailed'), 4000);
+    return false;
+  } finally {
+    hide();
+  }
 }
 
 let translating = false;
@@ -242,8 +260,20 @@ async function runTranslateImage() {
   }
 }
 
+let hidingPersonalData = false;
+async function runHidePersonalData() {
+  if (hidingPersonalData) return;
+  hidingPersonalData = true;
+  try {
+    await hidePersonalData(app, output);
+  } finally {
+    hidingPersonalData = false;
+  }
+}
+
 const actions = {
   copy,
+  hidePersonalData: runHidePersonalData,
   translateImage: runTranslateImage,
   save: () => output.save(),
   saveAs: () => output.save({ saveAs: true }),

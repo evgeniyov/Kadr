@@ -1,5 +1,7 @@
 'use strict';
 const plan = require('../../renderer/recorder/shared/export-plan.mjs');
+const { CLICK_ZOOM_STRENGTHS } = require('../../renderer/recorder/shared/click-zoom.mjs');
+const { sanitizeCues } = require('../../renderer/recorder/shared/subtitles.mjs');
 function sanitizeSpec(spec = {}) {
   const f = plan.FORMATS[spec.format] ? spec.format : 'mp4';
   const rect = (r) => (r && r.width > 0 && r.height > 0 ? { x: Math.max(0, Math.round(r.x || 0)), y: Math.max(0, Math.round(r.y || 0)), width: Math.round(r.width), height: Math.round(r.height) } : null);
@@ -15,6 +17,11 @@ function sanitizeSpec(spec = {}) {
     audioTrack: Number.isInteger(spec.audioTrack) && spec.audioTrack >= 0 ? spec.audioTrack : 0,
     speed: plan.SPEEDS.includes(spec.speed) ? spec.speed : 1,
     precise: !!spec.precise,
+    clickZoom: CLICK_ZOOM_STRENGTHS.includes(spec.clickZoom?.strength) && Array.isArray(spec.clickZoom.clicks)
+      ? { strength: spec.clickZoom.strength, clicks: spec.clickZoom.clicks.filter((i) => Number.isSafeInteger(i) && i >= 0) }
+      : null,
+    subtitles: sanitizeCues(spec.subtitles),
+    burnSubtitles: spec.burnSubtitles === true,
   };
 }
 

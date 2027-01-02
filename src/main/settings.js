@@ -79,6 +79,7 @@ function baseDefaults() {
       recordStop: '',
       recordPauseResume: '',
       recordMuteUnmute: '',
+      recordReplay: '',
       openClipboard: '',
       pinClipboard: '',
       library: '',
@@ -120,6 +121,7 @@ function baseDefaults() {
       micDeviceId: 'default',
       micVolume: 1,
       systemAudio: false,
+      replay: false,
       systemVolume: 1,
       showCursor: true,
       highlightClicks: false,
@@ -131,7 +133,8 @@ function baseDefaults() {
       lastWindowName: '',
       lastRegion: null, // { displayId, x, y, width, height } in DIP
       afterRecording: 'preview', // preview | reveal | none
-      hideControlsWhileRecording: false,
+      indicator: 'bar', // bar | dot | none: what shows that a recording is on
+      indicatorPosition: 'bottom', // bottom | top | bottom-left | bottom-right | top-left | top-right
     },
   };
 }

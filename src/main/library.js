@@ -257,7 +257,7 @@ function clearAll() {
 async function prune(protectedId) {
   const { maxItems, keepDays } = ctx.settings.get('library');
   const now = Date.now();
-  const kept = items.filter((it) => !it.deleted);
+  const kept = items.filter((it) => !it.deleted && !it.favorite);
   const candidates = kept.filter((it) => it.id !== protectedId);
   const reserved = kept.length - candidates.length;
   const drop = [];
@@ -355,10 +355,16 @@ async function makePoster(file, it) {
 const videoInfo = ({ width, height, durationMs } = {}) => ({ width: width || 0, height: height || 0, durationMs: durationMs || 0 });
 
 // Add an entry for a saved recording. The video itself is never copied, moved or deleted.
+const adding = new Map(); // video → its running addVideo()
 function addRecording(file, info) {
   if (!ctx.settings.get('library.enabled')) return Promise.resolve(null);
-  return trackOperation(addVideo(path.resolve(file), info));
+  const video = path.resolve(file);
+  const job = addVideo(video, info).finally(() => adding.delete(video));
+  adding.set(video, job);
+  return trackOperation(job);
 }
+// The entry of a new recording appears only after its poster is drawn.
+const added = (video) => adding.get(video)?.catch(() => {});
 async function addVideo(video, info) {
   const id = ctx.newId();
   const it = {
@@ -392,6 +398,27 @@ function refreshRecording(file, info) {
     save();
     broadcast();
   });
+}
+
+// "Save as" moved the video of a new recording.
+async function moveRecording(from, to) {
+  await added(path.resolve(from));
+  const it = items.find((x) => x.video === path.resolve(from));
+  if (!it) return;
+  await mutateItem(it.id, async () => {
+    const video = path.resolve(to);
+    await removeIds(items.filter((x) => x !== it && x.video === video).map((x) => x.id));
+    it.video = video;
+    save();
+    checkFiles();
+    broadcast();
+  });
+}
+
+async function removeRecording(file) {
+  const video = path.resolve(file);
+  await added(video);
+  await trackOperation(removeIds(items.filter((x) => x.video === video).map((x) => x.id)));
 }
 
 const isFile = (file) => fs.promises.stat(file).then((st) => st.isFile(), () => false);
@@ -526,6 +553,25 @@ function matches(it, words) {
   return words.every((word) => hay.includes(word));
 }
 
+function setFavorite(ids, on) {
+  const wanted = new Set([].concat(ids));
+  for (const it of items) {
+    if (!wanted.has(it.id)) continue;
+    if (on) it.favorite = true;
+    else delete it.favorite;
+  }
+  mutationVersion++;
+  save();
+  broadcast();
+}
+
+const KINDS = {
+  all: () => true,
+  screenshots: (it) => !it.video,
+  recordings: (it) => !!it.video,
+  favorites: (it) => !!it.favorite,
+};
+
 function byId(id) {
   const it = items.find((x) => x.id === id && !x.deleted);
   if (!it) throw new Error('not found');
@@ -573,7 +619,8 @@ function register() {
   ctx.handle('library:list', (e, { query = '', kind = 'all' } = {}) => {
     checkFiles();
     const words = query ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
-    return items.filter((it) => !it.deleted && (kind === 'all' || (kind === 'recordings') === !!it.video) && matches(it, words)).map(publicItem);
+    const wanted = KINDS[kind] || KINDS.all;
+    return items.filter((it) => !it.deleted && wanted(it) && matches(it, words)).map(publicItem);
   });
   // Replacement reserves the next version before writing pixels. Open after it finishes.
   // For recordings, open and reveal return false when the video is no longer there.
@@ -607,6 +654,7 @@ function register() {
     const data = await fs.promises.readFile(path.join(dir, it.file));
     ctx.modules.pin?.create({ data, scale: it.scale });
   });
+  ctx.handle('library:favorite', (e, ids, on) => setFavorite(ids, !!on));
   ctx.handle('library:delete', (e, ids) => deleteWithUndo(ids));
   ctx.handle('library:undo-delete', (e, batch) => undoDelete(batch));
   ctx.handle('library:clear', clearAll);
@@ -625,4 +673,4 @@ function register() {
   });
 }
 
-module.exports = { register, add, addRecording, refreshRecording, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };
+module.exports = { register, add, addRecording, refreshRecording, moveRecording, removeRecording, reserve, updateImage, openWindow, pathFor, flush, flushForQuit };

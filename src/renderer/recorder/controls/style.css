@@ -10,7 +10,16 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: 10px;
+  padding: 10px;
+}
+body[data-position^='top'] {
+  align-items: flex-start;
+}
+body[data-position$='left'] {
+  justify-content: flex-start;
+}
+body[data-position$='right'] {
+  justify-content: flex-end;
 }
 
 .pill {
@@ -69,6 +78,30 @@ body.paused .led {
 }
 body.paused #timer {
   color: var(--warning);
+}
+
+/* Only the dot; the pill opens under the pointer. */
+body.folded .pill {
+  height: 30px;
+  padding: 0 8px;
+  background: transparent;
+  box-shadow: none;
+}
+body.folded .main > :not(.time),
+body.folded #timer {
+  display: none;
+}
+body.folded .time {
+  min-width: 0;
+}
+body.folded .led {
+  width: 14px;
+  height: 14px;
+  animation: none;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 8px 2px rgba(255, 59, 48, 0.55), 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+body.folded.paused .led {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
 .divider {
@@ -171,7 +204,11 @@ body.paused #timer {
   height: 14px;
 }
 
-/* tooltips live in the transparent space above the pill */
+/* tooltips live in the transparent space above the pill, or below it at the top of the display */
+body[data-position^='top'] .cbtn[data-tip]:hover::after {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
 .cbtn[data-tip]:hover::after {
   font-weight: 500;
 }

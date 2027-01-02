@@ -7,7 +7,7 @@ await initPage({ onSettings: (s, p, { langChanged }) => langChanged && load() })
 const grid = $('#grid');
 const search = $('#search');
 let items = [];
-let kind = 'all'; // all | screenshots | recordings
+let kind = 'all'; // all | screenshots | recordings | favorites
 const undos = []; // deletions that can still be undone, newest last
 let hideUndo = null;
 const selected = new Set();
@@ -15,6 +15,7 @@ let searchTimer = 0;
 let loadGeneration = 0;
 
 const ICON = {
+  star: '<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -38,6 +39,9 @@ function timeLabel(ts) {
 function toolButton(name, tip, fn) {
   return el('button', { 'data-tip': tip, html: `<svg viewBox="0 0 24 24">${ICON[name]}</svg>`, onclick: (e) => (e.stopPropagation(), fn()) });
 }
+
+const favorite = (ids, on) => kadr.invoke('library:favorite', ids, on);
+const favoriteLabel = (it) => t(it.favorite ? 'library.unfavorite' : 'library.favorite');
 
 async function copy(it) {
   await kadr.invoke('library:copy', it.id);
@@ -92,7 +96,7 @@ function tile(it) {
   const node = el(
     'div.tile',
     {
-      class: `tile${selected.has(it.id) ? ' selected' : ''}${it.missing ? ' gone' : ''}`,
+      class: `tile${selected.has(it.id) ? ' selected' : ''}${it.missing ? ' gone' : ''}${it.favorite ? ' favorite' : ''}`,
       draggable: String(!it.missing),
       onclick: (e) => {
         if (e.metaKey || e.ctrlKey) {
@@ -115,6 +119,7 @@ function tile(it) {
     el('div.meta', el('span.app', it.name || it.appName || it.windowTitle || `${it.width} × ${it.height}`), el('span', timeLabel(it.created))),
     el(
       'div.tools',
+      toolButton('star', favoriteLabel(it), () => favorite([it.id], !it.favorite)),
       !it.video && toolButton('copy', t('library.copy'), () => copy(it)),
       !it.video && toolButton('pin', t('library.pin'), () => kadr.invoke('library:pin', it.id)),
       it.video && !it.missing && toolButton('folder', t('library.reveal'), () => show('library:reveal', it.id)),
@@ -135,6 +140,7 @@ function showMenu(it) {
     !it.video && [t('library.copy'), () => copy(it)],
     !it.video && [t('library.pin'), () => kadr.invoke('library:pin', it.id)],
     !it.missing && [t('library.reveal'), () => show('library:reveal', it.id)],
+    [favoriteLabel(it), () => favorite([it.id], !it.favorite)],
     [t('library.delete'), () => remove([it.id])],
   ].filter(Boolean);
   const prev = document.querySelector('.ctx-menu');
@@ -188,7 +194,7 @@ function countLabel() {
 function emptyText() {
   if (search.value.trim()) return t('library.nothingFound');
   if (!getSettings().library.enabled) return t('library.disabled');
-  return t({ all: 'library.empty', screenshots: 'library.emptyScreenshots', recordings: 'library.emptyRecordings' }[kind]);
+  return t({ all: 'library.empty', screenshots: 'library.emptyScreenshots', recordings: 'library.emptyRecordings', favorites: 'library.emptyFavorites' }[kind]);
 }
 
 function render() {
@@ -248,6 +254,9 @@ addEventListener('keydown', async (e) => {
   else if (mod && (e.code === 'KeyC' || e.key?.toLowerCase() === 'c') && selected.size === 1) {
     const it = items.find((i) => selected.has(i.id));
     if (it && !it.video) await copy(it);
+  } else if (!mod && e.code === 'KeyF' && selected.size) {
+    const chosen = items.filter((i) => selected.has(i.id));
+    favorite([...selected], !chosen.every((i) => i.favorite));
   } else if (mod && (e.code === 'KeyF' || e.key?.toLowerCase() === 'f')) search.focus();
   else if (mod && (e.code === 'KeyA' || e.key?.toLowerCase() === 'a')) {
     items.forEach((i) => selected.add(i.id));

@@ -52,7 +52,7 @@ let stopping = false;
 
 // macOS: the helper stays running, so a screenshot hotkey never waits for it to start (about
 // a quarter of a second, and the frame would be grabbed that much later). Light it is ~25 MB;
-// once it has done heavy work (Vision, translation, audio) it is restarted fresh when idle.
+// once it has done heavy work (Vision, audio) it is restarted fresh when idle.
 const KEEP_WARM = process.platform === 'darwin';
 const LIGHT_CALLS = new Set(['hello', 'permissions', 'windows', 'captureDisplays', 'prepareCapture', 'captureWindow', 'scroll', 'requestScreenAccess', 'clicksStart', 'clicksStop']);
 let heavy = false;
@@ -93,6 +93,7 @@ function getClient() {
       },
       onEvent: (m) => {
         if (m.event === 'click') onClick?.(backend.toClick(m));
+        else if (m.event === 'subtitleProgress') events.emit('subtitle-progress', m);
       },
       // Never recycle a slow helper while it is recording system audio or watching the mouse.
       canRecycle: () => !audioActive && !onClick,
@@ -255,8 +256,8 @@ async function scroll({ x, y, deltaY = 0, deltaX = 0 } = {}) {
 const OCR_LANGUAGES = ['ru-RU', 'en-US'];
 
 /** → { lines: [{ text, box:{x,y,width,height}, confidence }], width, height } (image px, top-left origin) */
-async function ocr(png, { languages = OCR_LANGUAGES, fast = false } = {}) {
-  return backend.ocr(requireFeature('ocr'), png, { languages, fast });
+async function ocr(png, { languages = OCR_LANGUAGES, fast = false, details = false } = {}) {
+  return backend.ocr(requireFeature('ocr'), png, { languages, fast, details });
 }
 
 /** → [{ text, symbology, box }] */
@@ -277,37 +278,11 @@ async function permissions() {
   return backend.permissions(c);
 }
 
-// ---- translation ---------------------------------------------------------------------
-
-/** On-device translation is available (macOS 26+ with the helper). Sync. */
-function canTranslate() {
-  return u.macosMajor() >= 26 && !!platformBackend()?.translate && capabilities().ocr;
+/** The language of a text ('en', 'zh-Hans', …) or null. macOS only. */
+async function detectLanguage(text) {
+  if (!platformBackend()?.detectLanguage || !capabilities().ocr) throw u.unsupported('language detection');
+  return (await backend.detectLanguage(getClient(), text)).language;
 }
-
-const translation = {
-  /** → language codes this Mac can translate to ('ru', 'pt-PT', 'zh-TW', …). */
-  async languages() {
-    if (!canTranslate()) throw u.unsupported('translation');
-    return backend.translationLanguages(getClient());
-  },
-  async detect(text) {
-    if (!canTranslate()) throw u.unsupported('translation');
-    return backend.detectLanguage(getClient(), text);
-  },
-  async status(from, to) {
-    if (!canTranslate()) return 'unsupported';
-    return backend.translationStatus(getClient(), from, to);
-  },
-  /** texts: string[] → string[] (same order). Rejects NOT_INSTALLED / UNSUPPORTED_PAIR. */
-  async translate(texts, from, to) {
-    if (!canTranslate()) throw u.unsupported('translation');
-    return backend.translate(getClient(), texts, from, to);
-  },
-  prepare(from, to, title, message) {
-    if (!canTranslate()) return Promise.resolve(false);
-    return backend.prepareTranslation(from, to, title, message);
-  },
-};
 
 /** macOS: request Screen Recording access (prompt + entry in System Settings) → granted? */
 async function requestScreenAccess() {
@@ -394,6 +369,38 @@ function shutdown() {
   initPromise = null;
 }
 
+const subtitles = {
+  async locales() {
+    if (process.platform !== 'darwin' || u.macosMajor() < 26) return {};
+    return await getClient()?.call('subtitleLocales', {}, { timeout: 5000 }) || {};
+  },
+  async transcribe(args, { signal, onProgress }) {
+    signal.throwIfAborted();
+    const client = getClient();
+    await client.ensure();
+    signal.throwIfAborted();
+    const progress = (message) => {
+      if (message.job === args.job && !signal.aborted) onProgress(message);
+    };
+    const cancel = () => client.call('subtitleCancel', { job: args.job }, { timeout: 5000 }).catch(() => {});
+    signal.addEventListener('abort', cancel, { once: true });
+    events.on('subtitle-progress', progress);
+    try {
+      return await client.call('subtitleTranscribe', args, { timeout: 60 * 60 * 1000 });
+    } catch (error) {
+      if (error.code === 'TIMEOUT') cancel();
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      events.off('subtitle-progress', progress);
+    }
+  },
+  renderImage(args) {
+    if (process.platform !== 'darwin') throw u.nativeError('UNSUPPORTED', 'subtitle rendering requires macOS');
+    return getClient().call('subtitleImage', args, { timeout: 15000 });
+  },
+};
+
 module.exports = {
   init,
   capabilities,
@@ -408,10 +415,10 @@ module.exports = {
   removeBackground,
   permissions,
   requestScreenAccess,
-  canTranslate,
-  translation,
+  detectLanguage,
   systemAudio,
   mouseClicks,
+  subtitles,
   shutdown,
   events,
 };

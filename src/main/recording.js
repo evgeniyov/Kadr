@@ -16,6 +16,8 @@ const windowCapture = require('./recording/window-capture');
 const ui = require('./recording/windows');
 const post = require('./recording/post');
 const { ChunkSink } = require('./recording/sink');
+const { createReplay } = require('./recording/replay');
+const { writeFileAtomic } = require('./atomic-file');
 const fakes = require('./recording/dev-fakes');
 const editor = require('./recording/editor');
 const enc = require('../renderer/recorder/shared/encoding.mjs');
@@ -31,6 +33,16 @@ let rec = null; // active session
 let pendingStart = null; // source/permission lookup before a session owns resources
 let status = 'idle';
 let stub = null; // built-in region selector session (fallback)
+
+const replay = createReplay({
+  busy: () => status !== 'idle',
+  changed: emitState,
+  async saveVideo(data) {
+    const file = saveTarget('mp4', ctx.t('recorder.replay.suffix'));
+    await writeFileAtomic(file, data);
+    return announce(file);
+  },
+});
 
 const t = (k, v) => ctx.t(k, v);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -53,6 +65,7 @@ function snapshot() {
     micMuted: !!rec?.micMuted,
     hasMic: !!rec?.hasMic,
     mode: rec?.target?.mode || null,
+    replay: replay.state(),
   };
 }
 
@@ -66,6 +79,7 @@ function emitState() {
 
 function setStatus(next) {
   status = next;
+  replay.sync();
   emitState();
 }
 
@@ -334,7 +348,7 @@ function workerParams(s) {
     testEndAfterMs: opts.testEndAfterMs,
     testStillAfterMs: opts.testStillAfterMs,
     testFail: opts.test ? opts.testFail : null,
-    windowCapture: target.mode === 'window' && !opts.test && !!target.windowSize && windowCapture.available(),
+    ownCapture: !!s.hiddenWindowIds || (target.mode === 'window' && !opts.test && !!target.windowSize && windowCapture.available()),
     display: { x: target.display.bounds.x, y: target.display.bounds.y, width: d.width, height: d.height, scaleFactor: sf },
     crop: target.mode === 'region' ? { x: target.region.x, y: target.region.y, width: target.region.width, height: target.region.height } : null,
     capture: { maxWidth: px(pw * k), maxHeight: px(ph * k) },
@@ -378,13 +392,14 @@ async function startSession(input = {}) {
     startedAt: 0,
     activeSince: 0,
     activeMs: 0,
+    points: [],
     micMuted: false,
     hasMic: false,
     waiters: new Map(),
   };
   // The synthetic test source never touches the real ScreenCaptureKit helper.
   if (opts.test && s.audioVia === 'native') s.fakeAudio = fakes.fakeSystemAudio();
-  if (opts.test && opts.highlightClicks) s.fakeClicks = fakes.fakeMouseClicks();
+  if (opts.test) s.fakeClicks = fakes.fakeMouseClicks();
   rec = s;
   setStatus('countdown');
   try {
@@ -414,6 +429,8 @@ async function startSession(input = {}) {
 }
 
 async function prepareSession(s) {
+  await prepareIndicator(s);
+  if (rec !== s) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
   s.workerParams = workerParams(s);
   s.worker = ui.createWorker(s.workerParams);
   watchWorker(s);
@@ -531,26 +548,62 @@ async function beginRecording(s) {
     s.powerId = null;
   }
   showRecordingUi(s);
-  if (s.opts.highlightClicks) startClicks(s);
+  if (s.fakeClicks || clicksSupported()) startClicks(s);
   s.tick = setInterval(emitState, 1000);
   setStatus('recording');
 }
 
-// macOS 15+ ScreenCaptureKit ignores window sharing protection, so anything shown on the
-// recorded display ends up in the video.
+// ScreenCaptureKit of macOS 15 ignores window sharing protection, so anything shown on the
+// recorded display ends up in the video unless the capture leaves it out. macOS 27.3 respects
+// the protection again, but Apple does not document it.
 const sckCapturesEverything = ctx.isMac && Number(require('os').release().split('.')[0]) >= 24;
+
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+function openControls(s, bounds, options) {
+  const { indicator: look, indicatorPosition: position } = s.indicator;
+  s.controls = ui.createControls({ hasMic: s.hasMic, mode: s.target.mode, look, position }, bounds, options);
+}
+
+// Where the indicator would be recorded, it is opened before the capture, which leaves it out.
+async function prepareIndicator(s) {
+  const { indicator = 'bar', indicatorPosition = 'bottom' } = ctx.settings.get('recording');
+  s.indicator = { indicator, indicatorPosition };
+  if (indicator === 'none') return;
+  const { target } = s;
+  const bounds = ui.controlsBounds({ display: target.display, region: target.global, position: indicatorPosition });
+  s.indicator.bounds = bounds;
+  if (!sckCapturesEverything || s.opts.test || target.mode === 'window' || !overlaps(bounds, target.global || target.display.bounds)) return;
+  s.indicator.recorded = true;
+  if (!windowCapture.available()) return;
+  openControls(s, bounds, { concealed: true });
+  const win = s.controls;
+  await new Promise((resolve) => {
+    win.once('show', resolve);
+    win.once('closed', resolve);
+    setTimeout(resolve, 5000);
+  });
+  if (win.isDestroyed()) return;
+  if (!win.isVisible()) {
+    ui.closeWindow(win);
+    s.controls = null;
+  } else s.hiddenWindowIds = [Number(win.getMediaSourceId().split(':')[1])];
+}
+
+function showIndicator(s) {
+  const { indicator, indicatorPosition: position, recorded, bounds } = s.indicator;
+  if (indicator === 'none') return;
+  if (!recorded) return openControls(s, bounds);
+  if (s.hiddenWindowIds) return ui.revealControls(s.controls);
+  // The capture cannot leave the indicator out: another display, or none at all.
+  const other = screen.getAllDisplays().find((d) => String(d.id) !== String(s.target.display.id));
+  if (other) openControls(s, ui.controlsBounds({ display: other, position }));
+  else ctx.notify(ctx.t('recorder.notify.controlsHidden'), ctx.t('recorder.notify.controlsHiddenBody'));
+}
 
 function showRecordingUi(s) {
   const { target } = s;
-  if (!ctx.settings.get('recording.hideControlsWhileRecording')) {
-    let bounds = ui.controlsBounds({ display: target.display, region: target.global });
-    if (target.mode === 'screen' && sckCapturesEverything) {
-      const other = screen.getAllDisplays().find((d) => String(d.id) !== String(target.display.id));
-      bounds = other ? ui.controlsBounds({ display: other }) : null;
-      if (!bounds) ctx.notify(ctx.t('recorder.notify.controlsHidden'), ctx.t('recorder.notify.controlsHiddenBody'));
-    }
-    if (bounds) s.controls = ui.createControls({ hasMic: s.hasMic, mode: target.mode }, bounds);
-  }
+  showIndicator(s);
   const b = target.display.bounds;
   const g = target.global;
   const coversDisplay = g && g.width >= b.width - 2 && g.height >= b.height - 2;
@@ -578,20 +631,20 @@ function hideRecordingUi(s, { keepControls = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Mouse click rings
+// Mouse clicks
 // ---------------------------------------------------------------------------
 
 const windowIdOf = (target) => (target.mode === 'window' && Number(/^window:(\d+):/.exec(target.sourceId)?.[1])) || null;
 
-// Clicks come from the native helper (or a dev fake for tests); the worker draws them.
+// The worker maps each click to the captured picture and optionally draws a ring.
 const clicksApi = (s) => s.fakeClicks || ctx.modules.native.mouseClicks;
 
 function startClicks(s) {
   const windowId = windowIdOf(s.target);
-  // Rings are an extra: the recording neither waits for the listener nor ends with it.
+  // The recording neither waits for the listener nor ends with it.
   s.clicks = clicksApi(s)
     .start({ windowId }, (click) => onClick(s, click))
-    .catch((err) => console.warn('[recorder] mouse clicks are not highlighted', err));
+    .catch((err) => console.warn('[recorder] mouse clicks are unavailable', err));
 }
 
 function stopClicks(s) {
@@ -600,7 +653,7 @@ function stopClicks(s) {
 }
 
 function onClick(s, click) {
-  if (s.phase !== 'recording' || ui.overControls(s.controls, click)) return;
+  if (s.phase !== 'recording' || ui.overControls(s.controls)) return;
   sendWorker(s, 'click', { click });
 }
 
@@ -650,8 +703,10 @@ function captureWindow(s, on) {
   s.stopWindowCapture = null;
   s.windowCaptureEnded = null;
   if (!on) return;
-  const { capture, fps } = s.workerParams;
-  const options = { windowId: windowIdOf(s.target), scale: capture.maxWidth / s.target.windowSize.width, fps };
+  const { capture, display, fps } = s.workerParams;
+  const options = s.hiddenWindowIds
+    ? { displayId: s.target.display.id, hiddenWindowIds: s.hiddenWindowIds, scale: capture.maxWidth / display.width, fps }
+    : { windowId: windowIdOf(s.target), scale: capture.maxWidth / s.target.windowSize.width, fps };
   const stopCapture = windowCapture.start(s.worker.webContents, options, (reason) => {
     if (s.stopWindowCapture !== stopCapture) return;
     // Without a first frame the worker still switches to Chromium; see startSession for the rest.
@@ -670,12 +725,20 @@ function closeWorker(s) {
 
 function onWorkerEvent(s, evt) {
   switch (evt.type) {
+    case 'click':
+      s.points.push(evt.click);
+      return;
     case 'level':
       if (s.controls && !s.controls.isDestroyed()) s.controls.webContents.send('recorder:level', evt.level);
       return;
     case 'ended':
       return onSourceEnded(s, evt.reason);
     case 'window-capture':
+      if (!evt.on && s.hiddenWindowIds) {
+        // Chromium takes over, and it would record the indicator.
+        ui.closeWindow(s.controls);
+        s.controls = s.hiddenWindowIds = null;
+      }
       return captureWindow(s, evt.on);
     case 'error': {
       const err = Object.assign(new Error(evt.message || 'recording error'), { code: evt.code || 'capture' });
@@ -930,13 +993,13 @@ async function deliver(s, sys) {
   let raw = false;
   try {
     try {
-      await post.finalize({ input: s.rawPath, output: s.finalTmp, system, stems, durationMs: s.activeMs });
+      await post.finalize({ input: s.rawPath, output: s.finalTmp, system, stems, durationMs: s.activeMs, clicks: s.points });
     } catch (err) {
       if ((!system && !stems) || err.code === 'EMPTY') throw err;
       s.keepRecoveryFiles = true;
       console.warn('[recorder] system audio mix failed, saving without it', err);
       ctx.notify(t('recorder.notify.systemAudioLost'));
-      await post.finalize({ input: s.rawPath, output: s.finalTmp });
+      await post.finalize({ input: s.rawPath, output: s.finalTmp, clicks: s.points });
     }
     file = await post.moveFile(s.finalTmp, saveTarget(ext));
   } catch (err) {
@@ -960,7 +1023,7 @@ async function announce(file, { raw = false, recovered = false, note = null } = 
   addToLibrary(file, info);
   const after = ctx.settings.get('recording.afterRecording');
   if (after === 'reveal') shell.showItemInFolder(file);
-  else if (after !== 'none') editor.openVideoEditor(file, { raw });
+  else if (after !== 'none') editor.openVideoEditor(file, { raw, fresh: true });
   return { path: file, raw, size, ...info };
 }
 
@@ -1020,6 +1083,7 @@ async function recoverLeftovers() {
 
 function register() {
   const { handle } = ctx;
+  replay.register();
 
   // Panel
   handle('recorder:panel-init', () => {
@@ -1086,6 +1150,7 @@ function register() {
 
   // Worker
   handle('recorder:worker-event', (e, evt) => {
+    replay.onWorkerEvent(e.sender, evt);
     const s = rec;
     if (!s || e.sender.id !== s.workerId || evt?.sessionId !== s.id) return;
     onWorkerEvent(s, evt);
@@ -1126,6 +1191,10 @@ function register() {
     return snapshot();
   });
 
+  handle('recorder:controls-hover', (e, rect) => {
+    if (rec?.controls?.webContents === e.sender) ui.hoverControls(rec.controls, rect);
+  });
+
   // Result window = video editor (also for any video file)
   editor.register();
 
@@ -1161,8 +1230,12 @@ module.exports = {
   cancel,
   isRecording,
   events,
+  replayAvailable: replay.available,
+  toggleReplay: replay.toggle,
+  saveReplay: replay.save,
   // Video editor for any file (tray "Open video…", drag & drop).
   openVideoEditor: (file) => editor.openVideoEditor(file),
+  pendingDiscards: () => editor.pendingDiscards(),
   // Extras (not required by the contract) for the tray / hotkeys if wanted:
   pause,
   resume,
@@ -1174,6 +1247,8 @@ module.exports = {
     options: devOptions,
     panel: () => panel,
     session: () => rec,
+    replayTest: (opts) => { if (isDev) replay.setTest(opts); },
+    replayWorker: () => isDev && replay.testWorker(),
     start: (opts) => startSession({ testSource: true, ...opts }),
     finalize: post.finalize,
     probe: post.probe,
