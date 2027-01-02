@@ -1,6 +1,6 @@
 # Kadr changelog
 
-## Unreleased
+## 1.1.0, 2 January 2027
 
 - Save a new recording under another name and only that file stays. An untouched recording is moved to the place you choose. After an edited export, the full recording goes to the Trash when you close the editor, unless you keep it.
 - Translate in 56 languages on your computer, offline. Kadr detects the language of a screenshot and offers to download its pack. Manage packs in the new **Translation** settings. The open packs come from Mozilla, and they replace the languages that macOS downloaded for Kadr. Translation now also works offline on Windows and on macOS versions before 26.
